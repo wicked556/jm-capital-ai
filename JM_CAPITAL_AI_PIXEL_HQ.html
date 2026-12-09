@@ -136,7 +136,7 @@ function extractPrice(obj){
  if(Array.isArray(obj)){for(const x of obj){const p=extractPrice(x);if(p)return p}return null}
  const direct=["price","lastPrice","last","close","markPrice","c","p"];
  for(const k of direct){if(obj[k]!==undefined&&obj[k]!==null){const n=Number(obj[k]);if(Number.isFinite(n)&&n>0)return n}}
- for(const k of ["data","tick","ticker","result","payload","message"]){if(obj[k]&&typeof obj[k]==="object"){const p=extractPrice(obj[k]);if(p)return p}}
+ for(const k of ["data","tick","ticker","result","payload","message","events"])
  return null;
 }
 function recordPrice(p){
