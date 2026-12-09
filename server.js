@@ -1,13 +1,17 @@
 // JM CAPITAL AI backend: READ-ONLY market-data relay.
-// Provider: MyFundedPerps public market-data stream (documented at
-// https://docs.myfundedperpetuals.com/market-streaming.md). That stream is public:
-// NO API key is sent. This server has no order-placement code and never will.
+// Provider: authenticated MyFundedPerps read-only market-data stream.
+// API key stays server-side in Railway FP_API_KEY. No order-placement code.
 import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 
 const PORT = Number(process.env.PORT) || 10000;
 const SYMBOL = process.env.MFP_SYMBOL;      // provider "coin", e.g. XAUUSDT
 const PROVIDER = process.env.MFP_PROVIDER;  // e.g. binance
+const API_KEY = process.env.FP_API_KEY;
+const DASHBOARD_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.html");
 const UPSTREAM = process.env.MFP_STREAM_URL || "wss://api-stream.myfundedperpetuals.com/v1/market-data";
 const INTERVALS = ["1m", "5m", "15m", "30m", "1h"];
 const MAX_CANDLES = 300, FRESH_MS = 15000, STALE_MS = 60000;
@@ -30,7 +34,7 @@ function pickPrice() {
   return best;
 }
 function feedState() {
-  if (!SYMBOL || !PROVIDER) return "waiting_for_configuration";
+  if (!SYMBOL || !PROVIDER || !API_KEY) return "waiting_for_configuration";
   if (!S.upstreamOpen) return S.lastError ? "error" : "disconnected";
   if (!S.lastTickAt) return "connected_no_price_yet";
   return Date.now() - S.lastTickAt <= FRESH_MS ? "live" : "stale";
@@ -102,11 +106,11 @@ function onFrame(text) {
 }
 function connectUpstream() {
   clearTimeout(reconnectTimer);
-  if (!SYMBOL || !PROVIDER) { log("waiting for configuration: MFP_SYMBOL and MFP_PROVIDER must be set"); return; }
+  if (!SYMBOL || !PROVIDER || !API_KEY) { log("waiting for configuration: MFP_SYMBOL, MFP_PROVIDER and FP_API_KEY must be set"); return; }
   log(`provider connecting host=${new URL(UPSTREAM).host} symbol=${SYMBOL} provider=${PROVIDER}`);
-  const ws = new WebSocket(UPSTREAM, { perMessageDeflate: true }); upstream = ws;
+  const ws = new WebSocket(UPSTREAM, { perMessageDeflate: true, headers: { Authorization: `Bearer ${API_KEY}` } }); upstream = ws;
   ws.on("open", () => {
-    S.upstreamOpen = true; S.lastError = null; subChan.clear(); S.subs = {}; log("provider connected (public stream, no credentials sent)");
+    S.upstreamOpen = true; S.lastError = null; subChan.clear(); S.subs = {}; log("provider authenticated and connected (read-only market data)");
     const p = { symbols: [SYMBOL], providers: [PROVIDER] };
     for (const m of [{ op: "sub", id: 1, channel: "ticks", payload: p }, { op: "sub", id: 2, channel: "books", payload: p },
       { op: "sub", id: 3, channel: "candles", payload: { ...p, intervals: INTERVALS, historyLimit: 100 } },
@@ -127,10 +131,14 @@ setInterval(() => broadcast(statusObj()), 5000);
 setInterval(() => log(`summary feed=${feedState()} frames=${S.framesIn} ticks=${S.ticksIn} rejected=${S.tickRejects} validPrice=${S.price} lastTick=${S.lastTickAt ? new Date(S.lastTickAt).toISOString() : "none"} clients=${wss.clients.size}`), 30000);
 
 const server = http.createServer((req, res) => {
-  const path = req.url.split("?")[0];
-  res.setHeader("content-type", "application/json"); res.setHeader("access-control-allow-origin", "*");
-  if (path === "/" || path === "/health") { const s = statusObj(); res.end(JSON.stringify({ service: "JM CAPITAL AI", ...s, price: S.price })); }
-  else { res.statusCode = 404; res.end(JSON.stringify({ error: "not found" })); }
+  const route = req.url.split("?")[0];
+  res.setHeader("access-control-allow-origin", "*");
+  if (route === "/" || route === "/index.html") {
+    readFile(DASHBOARD_PATH).then((html) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(html); })
+      .catch((e) => { log("dashboard file error: " + e.message); res.writeHead(500, { "content-type": "text/plain" }); res.end("Dashboard file unavailable"); });
+  } else if (route === "/health") {
+    res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ service: "JM CAPITAL AI", ...statusObj(), price: S.price, framesIn: S.framesIn, ticksIn: S.ticksIn }));
+  } else { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not found" })); }
 });
 server.on("upgrade", (req, socket, head) => {
   if (req.url.split("?")[0] !== "/stream") { socket.destroy(); return; }
