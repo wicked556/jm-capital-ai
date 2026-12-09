@@ -1,0 +1,72 @@
+AI TRADING AGENCY
+PAPER MODE NO ACCOUNT CONNECTED ...
+MARKET MONITORS
+XAUUSDT PRICE
+--
+ACCOUNT EQUITY
+--
+OPEN TRADES
+--
+DAILY P&L
+--
+SIGNALS
+--
+Monitors show live numbers only after an account and a price feed are connected. Nothing here is simulated data.
+MARKET DATA (Alpha Vantage)
+GOLD SPOT XAUUSD
+--
+VS PREV DAILY CLOSE
+--
+Waiting for Alpha Vantage. The chart builds from live spot checks while this page is open. Intraday candles and news need a premium Alpha Vantage plan, so they are not used.
+TRADING SCREEN: XAUUSDT (MyFundedPerps feed)
+Builds 1-minute candles from the live MyFundedPerps quote while this page is open. The connector has no historical candle tool, so the screen starts empty each visit. Bots see the latest candles.
+RESEARCH LAB (backtests)
+Upload your Binance XAUUSDT kline CSV. The Research agent tests EMA-cross variants on the first 70% of the data, checks the best on the last 30%, and sends it to the CEO.
+Run backtest
+No data loaded.
+NEWS DESK (MyFundedPerps calendar)
+Loading calendar...
+SIGNAL INBOX
+Paste a TradingView alert or type: long entry 3785 stop 3770. Risk checks it, then the CEO gives a call.
+Send signal to agency
+TRADE JOURNAL (feeds Risk + Performance)
+
+
+Log trade
+Undo lastPerformance report
+No trades logged.
+CEO APPROVAL QUEUE
+Nothing waiting.
+OFFICE STYLE
+NYSE trading floorCozy wood officeNeon cyber deskRetro arcade
+MEETING ROOM
+CEO: hold meeting nowAuto meeting: OFF
+
+THE OFFICE (tap an agent)
+AGENT PANEL
+Tap an agent to see its role and commands.
+RISK ENGINE (plain code, no AI)
+Risk $25 per trade; $50 only after $100 accumulated profit, never higher without your approval · RR 2:1 · max 2 trades/day · daily loss stop $50 · HARD loss limit $300 · min stop $15 · max leverage 10x
+
+
+Risk tier: $25
+LongShort
+
+
+Trades today: 0 +Losses today: 0 +Reset day
+Enter entry and stop to check a trade.
+7–9AM ROUTINE
+1 Market conditions · 2 News · 3 Key levels · 4 Signals · 5 Risk check · 6 Execute (locked) · 7 Recap. The CEO runs it with one command.
+CONNECTOR CONTROL ROOM
+Status comes from real calls the page makes. Nothing shows connected until a call succeeds.
+
+CONNECT ACCOUNT (later)
+Execution stays locked until you authorize live trading. No API key is ever typed into this page.
+Connect active accountAuthorize live trading
+COMMAND CONSOLE (text the agency)
+
+
+Send
+Plain commands run as code. Questions go to Claude playing the agent you @mention (ceo, sa, sb, ta, news, mkt, risk, comp, perf, exec).
+ACTIVITY LOG
+
