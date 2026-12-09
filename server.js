@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 
-const PORT = Number(process.env.PORT) || 10000;
+const PORT = Number(process.env.PORT) || 8080;
 const SYMBOL = process.env.MFP_SYMBOL;      // provider "coin", e.g. XAUUSDT
 const PROVIDER = process.env.MFP_PROVIDER;  // e.g. binance
 const API_KEY = process.env.FP_API_KEY;
