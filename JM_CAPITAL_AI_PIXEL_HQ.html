@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090d1b">
+<title>JM CAPITAL AI — Pixel Trading HQ</title>
+<style>
+:root{--bg:#080c18;--panel:#111a2d;--panel2:#17233b;--line:#31456d;--cyan:#55e7ff;--blue:#548bff;--purple:#bd79ff;--gold:#ffd76a;--green:#56f59b;--red:#ff667d;--muted:#9aabc9;--white:#f2f6ff;--pixel:4px}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(circle at 50% 0,#18284b 0,#0a1020 42%,#060914 100%);color:var(--white);font:14px/1.45 "Courier New",monospace;image-rendering:pixelated}
+button,input,select,textarea{font:inherit}button{cursor:pointer;color:var(--white);background:#20345a;border:2px solid #5876a9;padding:9px 12px;box-shadow:3px 3px 0 #050914}button:active{transform:translate(2px,2px);box-shadow:1px 1px 0 #050914}button.primary{background:#174d68;border-color:var(--cyan)}button.gold{background:#59451b;border-color:var(--gold)}button.danger{background:#54243a;border-color:var(--red)}button:disabled{opacity:.45;cursor:not-allowed}
+input,select,textarea{width:100%;background:#080f20;color:var(--white);border:2px solid var(--line);padding:10px;outline:none}input:focus,textarea:focus{border-color:var(--cyan)}a{color:var(--cyan)}
+.wrap{max-width:1500px;margin:auto;padding:14px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:3px solid var(--line);background:linear-gradient(90deg,#141d36,#0b1325);padding:14px;box-shadow:6px 6px 0 #030610}
+.brand{display:flex;align-items:center;gap:12px}.crown{font-size:35px;color:var(--gold);text-shadow:3px 3px #7a4d15}.brand h1{font-size:clamp(18px,3vw,29px);margin:0;color:var(--gold);letter-spacing:2px}.brand small{display:block;color:var(--cyan);letter-spacing:3px}.status{border:2px solid var(--line);padding:8px 12px;background:#080f20;color:var(--muted)}.dot{display:inline-block;width:9px;height:9px;background:#71809b;margin-right:7px}.dot.good{background:var(--green);box-shadow:0 0 10px var(--green)}.dot.bad{background:var(--red)}
+.nav{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.nav button{flex:1;min-width:90px}
+.office{position:relative;overflow:hidden;border:3px solid #53648b;background:linear-gradient(#101c35 0 58%,#18213a 58% 100%);padding:14px;box-shadow:7px 7px 0 #030610}
+.skyline{height:95px;display:flex;align-items:end;gap:5px;justify-content:center;border-bottom:4px solid #53648b;background:linear-gradient(#111a36,#1d2e50);margin:-14px -14px 14px;padding:0 12px}
+.building{width:8%;height:var(--h);background:repeating-linear-gradient(0deg,#24375e 0 9px,#172847 9px 14px);border:2px solid #53648b;position:relative}
+.building:after{content:"";position:absolute;inset:7px 5px;background:repeating-linear-gradient(90deg,#6cecff 0 3px,transparent 3px 10px);opacity:.65}
+.pixel-sun{width:34px;height:34px;background:var(--gold);box-shadow:0 0 22px #ffcf5d;align-self:center;margin-right:20px}
+.scene{display:grid;grid-template-columns:1.1fr 1.6fr 1.1fr;gap:12px;align-items:stretch}
+.card{background:linear-gradient(145deg,#172541,#0d1528);border:3px solid var(--line);padding:12px;box-shadow:4px 4px 0 #030610;min-width:0}
+.card h2{font-size:14px;color:var(--cyan);margin:0 0 10px;letter-spacing:1px}.muted{color:var(--muted)}.big{font-size:24px;font-weight:bold;color:var(--green);overflow-wrap:anywhere}.goldtxt{color:var(--gold)}.metric{padding:9px 0;border-bottom:1px dashed #354668}.metric:last-child{border:0}.metric b{display:block;font-size:17px}.chartbox{height:245px;background:#080e1c;border:2px solid #32496f;position:relative}.chartbox canvas{width:100%;height:100%;display:block}.chartnote{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;color:var(--muted);font-size:12px}
+.agents{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.agent{border:2px solid #3b5480;background:#0b1427;padding:8px;text-align:center;min-height:92px}.avatar{font-size:25px;display:block;filter:drop-shadow(2px 2px #000)}.agent b{display:block;color:var(--gold);font-size:12px}.agent small{color:var(--muted);font-size:10px}
+.lower{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:12px;margin-top:12px}.room{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.room button{text-align:left;min-height:76px;background:#121e36}.room strong{display:block;color:var(--gold)}.room span{font-size:11px;color:var(--muted)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1}.pill{display:inline-block;border:1px solid var(--line);padding:3px 7px;color:var(--muted);font-size:11px}.signal{border-left:4px solid var(--purple);padding:8px;background:#0a1224;margin:7px 0}.log{max-height:190px;overflow:auto;font-size:12px}.log div{padding:5px;border-bottom:1px dashed #30415f}
+table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:7px;border-bottom:1px solid #2b3d5f}th{color:var(--cyan)}.positive{color:var(--green)}.negative{color:var(--red)}
+.footer{text-align:center;padding:20px;color:var(--gold);letter-spacing:2px}
+.toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#172746;border:2px solid var(--cyan);padding:10px 14px;z-index:9;display:none;max-width:90vw}
+@media(max-width:900px){.scene{grid-template-columns:1fr 1fr}.scene .chartcard{grid-column:1/-1;grid-row:1}.lower{grid-template-columns:1fr 1fr}.lower .wide{grid-column:1/-1}}
+@media(max-width:560px){.wrap{padding:8px}.scene,.lower{grid-template-columns:1fr}.scene .chartcard{grid-column:auto;grid-row:auto}.agents{grid-template-columns:repeat(3,1fr)}.office{padding:9px}.skyline{margin:-9px -9px 10px;height:65px}.chartbox{height:220px}.brand h1{font-size:18px}.nav button{min-width:70px;padding:8px 5px;font-size:11px}.room{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+ <div class="brand"><div class="crown">♛</div><div><h1>JM CAPITAL AI</h1><small>PIXEL TRADING HEADQUARTERS</small></div></div>
+ <div class="status"><span id="feedDot" class="dot"></span><span id="feedStatus">PAPER MODE · FEED NOT VERIFIED</span><br><small id="feedTime">Waiting for market data…</small></div>
+ <button class="danger" id="stopBtn">■ STOP / LOCK</button>
+</header>
+<nav class="nav">
+ <button class="primary" onclick="go('overview')">⌂ HQ</button><button onclick="go('agents')">♟ Agents</button><button onclick="go('market')">▥ Market</button><button onclick="go('research')">⌘ Research</button><button onclick="go('journal')">▤ Journal</button><button onclick="go('risk')">盾 Risk</button>
+</nav>
+<section class="office" id="overview">
+ <div class="skyline"><div class="pixel-sun"></div><div class="building" style="--h:53px"></div><div class="building" style="--h:76px"></div><div class="building" style="--h:61px"></div><div class="building" style="--h:88px"></div><div class="building" style="--h:48px"></div><div class="building" style="--h:70px"></div><div class="building" style="--h:58px"></div></div>
+ <div class="scene">
+  <section class="card"><h2>▣ MARKET MONITORS</h2>
+   <div class="metric">XAUUSDT PRICE <b id="price" class="big">—</b><small id="priceChange" class="muted">No verified quote</small></div>
+   <div class="metric">ACCOUNT EQUITY <b id="equity">Not connected</b></div>
+   <div class="metric">OPEN TRADES <b>0 · Paper mode</b></div>
+   <div class="metric">DAILY P&L <b id="pnl">Not calculated</b></div>
+   <div class="metric">SIGNALS <b id="signalCount">0</b></div>
+   <p class="muted">Only confirmed feed values appear here. Account data requires a separate authorized account connection.</p>
+  </section>
+  <section class="card chartcard" id="market"><h2>▥ XAUUSDT · LIVE OBSERVED QUOTES</h2>
+   <div class="chartbox"><canvas id="chart"></canvas></div>
+   <div class="chartnote"><span id="chartInfo">Waiting for first valid price sample.</span><span>1-minute buckets · this visit only</span></div>
+   <div class="row" style="margin-top:10px"><button id="connectBtn" class="primary">Connect Railway feed</button><button id="disconnectBtn">Disconnect</button></div>
+   <small class="muted">Feed endpoint: wss://jm-capital-ai-production.up.railway.app/stream</small>
+  </section>
+  <section class="card" id="agents"><h2>♟ THE OFFICE · AGENT DESK</h2>
+   <div class="agents">
+    <button class="agent" onclick="agentInfo('CEO','Coordinates review and approval. Does not place orders.')"><span class="avatar">👑</span><b>CEO</b><small>Coordinator</small></button>
+    <button class="agent" onclick="agentInfo('Strategy A','Reviews trend continuation and structure.')"><span class="avatar">🧑‍💻</span><b>STRATEGY A</b><small>Trend</small></button>
+    <button class="agent" onclick="agentInfo('Strategy B','Reviews reversal and alternative scenarios.')"><span class="avatar">🧙</span><b>STRATEGY B</b><small>Reversal</small></button>
+    <button class="agent" onclick="agentInfo('Technical Analysis','Checks observed candles, EMA context and structure.')"><span class="avatar">📊</span><b>TA</b><small>Charts</small></button>
+    <button class="agent" onclick="agentInfo('News','News feed is not connected in this build.')"><span class="avatar">📰</span><b>NEWS</b><small>Unconnected</small></button>
+    <button class="agent" onclick="agentInfo('Liquidity','Liquidity concepts require verified chart history.')"><span class="avatar">🌊</span><b>LIQUIDITY</b><small>Structure</small></button>
+    <button class="agent" onclick="agentInfo('Risk','Enforces local paper risk limits.')"><span class="avatar">🛡️</span><b>RISK</b><small>Rule engine</small></button>
+    <button class="agent" onclick="agentInfo('Compliance','Blocks live execution in this build.')"><span class="avatar">⚖️</span><b>COMPLIANCE</b><small>Guardrails</small></button>
+    <button class="agent" onclick="agentInfo('Performance','Summarizes trades entered in the local journal.')"><span class="avatar">📈</span><b>PERFORMANCE</b><small>Journal</small></button>
+   </div><p id="agentMessage" class="muted">Select an agent to inspect its role. These are dashboard tools, not independently running AI models.</p>
+  </section>
+ </div>
+</section>
+<div class="lower">
+<section class="card"><h2>▣ PIXEL OFFICE ROOMS</h2><div class="room">
+ <button onclick="agentInfo('CEO Office','Review the market summary, agent notes and approval queue.')">👑 <strong>CEO OFFICE</strong><span>Daily briefing</span></button>
+ <button onclick="agentInfo('Strategy Room','Compare long and short scenarios before considering a signal.')">♟ <strong>STRATEGY ROOM</strong><span>Plan A / Plan B</span></button>
+ <button onclick="agentInfo('News Room','No external news provider is connected yet.')">📰 <strong>NEWS ROOM</strong><span>Provider needed</span></button>
+ <button onclick="go('research')">🧪 <strong>RESEARCH LAB</strong><span>CSV preview</span></button>
+ <button onclick="go('risk')">🛡️ <strong>RISK VAULT</strong><span>Risk controls</span></button>
+ <button onclick="go('journal')">📚 <strong>TRADE FLOOR</strong><span>Paper journal</span></button>
+ </div></section>
+<section class="card wide" id="research"><h2>🧪 RESEARCH LAB · CSV IMPORT</h2>
+ <p class="muted">Load historical candles for offline review. This starter build does not claim to run a validated strategy backtest.</p>
+ <input id="csvFile" type="file" accept=".csv,text/csv"><p id="csvStatus" class="muted">No file loaded.</p>
+ <button id="csvBtn" class="primary">Inspect CSV headers</button>
+ <div id="csvPreview" class="log"></div>
+ <h2 style="margin-top:16px">✉ SIGNAL INBOX · PAPER ONLY</h2>
+ <textarea id="signalInput" rows="3" placeholder="Example: long entry 4205 stop 4190"></textarea>
+ <div class="row"><button id="signalBtn" class="primary">Validate paper signal</button><span class="pill">No order will be sent</span></div><div id="signalResult" class="signal muted">No signal submitted.</div>
+ </section>
+<section class="card" id="risk"><h2>🛡️ RISK ENGINE · LOCAL RULES</h2>
+ <div class="metric">CURRENT RISK TIER <b id="riskTier" class="goldtxt">$25</b></div>
+ <div class="metric">HARD ACCOUNT LOSS LIMIT <b class="negative">$300</b></div>
+ <div class="metric">DAILY LOSS STOP <b class="negative">$50</b></div>
+ <div class="metric">DAILY TRADE COUNT <b class="positive">No fixed trade-count cap</b></div>
+ <p class="muted">Start at $25 risk. The $50 tier is available only after +$100 accumulated realized paper profit and requires your manual confirmation. No automatic increase above $50.</p>
+ <label>Accumulated realized paper profit ($)</label><input id="profitInput" type="number" value="0" step="1">
+ <button id="tierBtn" class="gold">Request $50 risk tier</button>
+ <p id="riskMsg" class="muted">Risk tier remains $25.</p>
+ <hr style="border-color:#30415f;margin:15px 0">
+ <label>Entry price</label><input id="entry" type="number" step="any" placeholder="Entry">
+ <label style="display:block;margin-top:8px">Stop price</label><input id="stop" type="number" step="any" placeholder="Stop">
+ <label style="display:block;margin-top:8px">Direction</label><select id="direction"><option value="long">Long</option><option value="short">Short</option></select>
+ <button id="checkRisk" class="primary" style="margin-top:10px">Check paper risk</button><div id="riskResult" class="signal muted">Enter an entry and stop to calculate position size.</div>
+ </section>
+<section class="card wide" id="journal"><h2>📚 TRADE JOURNAL · LOCAL PAPER RECORDS</h2>
+ <div class="row"><input id="tradeAsset" value="XAUUSDT" aria-label="Asset"><select id="tradeSide"><option>LONG</option><option>SHORT</option></select><input id="tradeEntry" type="number" step="any" placeholder="Entry"><input id="tradeExit" type="number" step="any" placeholder="Exit"><input id="tradePnl" type="number" step="any" placeholder="P&L ($)"></div>
+ <button id="logTrade" class="primary" style="margin-top:9px">Log paper trade</button>
+ <div style="overflow:auto;margin-top:10px"><table><thead><tr><th>Time</th><th>Asset</th><th>Side</th><th>Entry</th><th>Exit</th><th>P&L</th></tr></thead><tbody id="tradeRows"><tr><td colspan="6" class="muted">No trades logged.</td></tr></tbody></table></div>
+ <p id="journalSummary" class="muted">Journal is stored in this browser only.</p>
+ </section>
+<section class="card"><h2>⌘ COMMAND CONSOLE</h2><p class="muted">Local dashboard commands only. No Claude/API agent connection is configured here.</p>
+ <div class="row"><input id="command" placeholder="help · status · connect · lock"><button id="sendCommand" class="primary">Run</button></div><div id="commandLog" class="log" style="margin-top:10px"><div>JM CAPITAL AI ready. Type help for commands.</div></div>
+ <h2 style="margin-top:14px">CONNECTOR CONTROL ROOM</h2><div class="metric">MARKET FEED <b id="connectorState">Not connected</b></div><div class="metric">ACCOUNT API <b>Not connected</b></div><div class="metric">ORDER EXECUTION <b class="negative">LOCKED</b></div>
+ <p class="muted">This dashboard uses public market-feed messages only. Never paste API keys into this page. Live order execution is intentionally not implemented.</p>
+ </section>
+</div>
+<div class="footer">♛ DISCIPLINE BUILDS WEALTH · JM CAPITAL AI ♛<br><small class="muted">Observe first · Verify data · Protect capital</small></div>
+</div><div class="toast" id="toast"></div>
+<script>
+"use strict";
+const WS_URL="wss://jm-capital-ai-production.up.railway.app/stream";
+const $=id=>document.getElementById(id);
+let socket=null,feedTimer=null,lastPrice=null,lastSeen=null,samples=[],candles=[],riskTier=25,trades=[];
+function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";setTimeout(()=>t.style.display="none",2600)}
+function logCommand(msg){const d=document.createElement("div");d.textContent=new Date().toLocaleTimeString()+" · "+msg;$("commandLog").prepend(d)}
+function go(id){$(id).scrollIntoView({behavior:"smooth",block:"start"})}
+function agentInfo(name,desc){$("agentMessage").textContent=name+" — "+desc;toast(name+" selected")}
+function setFeed(ok,msg){$("feedDot").className="dot "+(ok?"good":"bad");$("feedStatus").textContent=msg;$("connectorState").textContent=msg}
+function extractPrice(obj){
+ if(typeof obj==="string"){try{obj=JSON.parse(obj)}catch{return null}}
+ if(!obj||typeof obj!=="object")return null;
+ if(Array.isArray(obj)){for(const x of obj){const p=extractPrice(x);if(p)return p}return null}
+ const direct=["price","lastPrice","last","close","markPrice","c","p"];
+ for(const k of direct){if(obj[k]!==undefined&&obj[k]!==null){const n=Number(obj[k]);if(Number.isFinite(n)&&n>0)return n}}
+ for(const k of ["data","tick","ticker","result","payload","message"]){if(obj[k]&&typeof obj[k]==="object"){const p=extractPrice(obj[k]);if(p)return p}}
+ return null;
+}
+function recordPrice(p){
+ if(!Number.isFinite(p)||p<=0)return;
+ lastPrice=p;lastSeen=new Date();$("price").textContent=p.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:4});$("priceChange").textContent="Observed quote · "+lastSeen.toLocaleTimeString();$("feedTime").textContent="Last valid price: "+lastSeen.toLocaleTimeString();$("chartInfo").textContent=samples.length+" observed samples · no historical candles loaded";
+ samples.push({t:Date.now(),p});if(samples.length>500)samples.shift();
+ const minute=Math.floor(Date.now()/60000)*60000;let c=candles[candles.length-1];
+ if(!c||c.t!==minute){c={t:minute,o:p,h:p,l:p,c:p};candles.push(c)}else{c.h=Math.max(c.h,p);c.l=Math.min(c.l,p);c.c=p}
+ if(candles.length>90)candles.shift();drawChart();
+}
+function drawChart(){
+ const canvas=$("chart"),ctx=canvas.getContext("2d"),rect=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+ canvas.width=Math.max(1,Math.floor(rect.width*dpr));canvas.height=Math.max(1,Math.floor(rect.height*dpr));ctx.scale(dpr,dpr);
+ const w=rect.width,h=rect.height;ctx.fillStyle="#080e1c";ctx.fillRect(0,0,w,h);ctx.strokeStyle="#1d2c49";ctx.lineWidth=1;
+ for(let i=1;i<5;i++){let y=h*i/5;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}
+ if(!candles.length){ctx.fillStyle="#92a5c8";ctx.font="12px monospace";ctx.fillText("Waiting for verified live quotes…",14,h/2);return}
+ let lo=Math.min(...candles.map(c=>c.l)),hi=Math.max(...candles.map(c=>c.h));if(hi===lo){hi+=1;lo-=1}let pad=(hi-lo)*.12;lo-=pad;hi+=pad;
+ const y=v=>h-16-(v-lo)/(hi-lo)*(h-32),step=w/candles.length,cw=Math.max(3,step*.55);
+ candles.forEach((c,i)=>{let x=i*step+step/2,up=c.c>=c.o;ctx.strokeStyle=up?"#55f59b":"#ff667d";ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.moveTo(x,y(c.h));ctx.lineTo(x,y(c.l));ctx.stroke();let top=y(Math.max(c.o,c.c)),bot=y(Math.min(c.o,c.c));ctx.fillRect(x-cw/2,top,cw,Math.max(2,bot-top))});
+ ctx.fillStyle="#55e7ff";ctx.font="11px monospace";ctx.fillText("Latest "+lastPrice.toFixed(2),8,14);
+}
+function connect(){
+ if(socket&&socket.readyState===WebSocket.OPEN){toast("Feed already connected");return}
+ try{socket=new WebSocket(WS_URL)}catch(e){setFeed(false,"Connection failed");toast("Could not open feed");return}
+ setFeed(false,"Connecting…");
+ socket.onopen=()=>{setFeed(false,"Socket open · awaiting valid quote");logCommand("Railway WebSocket opened. Waiting for a recognized price message.");};
+ socket.onmessage=e=>{
+  let data;try{data=JSON.parse(e.data)}catch{data=e.data}
+  const p=extractPrice(data);
+  if(p){recordPrice(p);setFeed(true,"LIVE QUOTES RECEIVED");}
+  else{logCommand("Received upstream message; no recognized price field. Feed not counted as live price.");}
+ };
+ socket.onerror=()=>{setFeed(false,"Feed error");logCommand("WebSocket error. Check Railway logs and upstream subscription.");};
+ socket.onclose=()=>{setFeed(false,"Disconnected");socket=null;};
+}
+function disconnect(){if(socket){socket.close();socket=null}setFeed(false,"Disconnected");}
+$("connectBtn").onclick=connect;$("disconnectBtn").onclick=disconnect;$("stopBtn").onclick=()=>{disconnect();toast("Feed disconnected. Execution remains locked.");};
+window.addEventListener("resize",drawChart);drawChart();
+$("signalBtn").onclick=()=>{
+ const s=$("signalInput").value.trim();const m=s.match(/\b(long|short)\b.*?(?:entry\s*)?([0-9]+(?:\.[0-9]+)?).*?(?:stop\s*)?([0-9]+(?:\.[0-9]+)?)/i);
+ if(!m){$("signalResult").textContent="Could not parse. Use: long entry 4205 stop 4190";return}
+ const side=m[1].toLowerCase(),entry=Number(m[2]),stop=Number(m[3]),valid=side==="long"?stop<entry:stop>entry;
+ if(!valid){$("signalResult").textContent="Rejected: stop is on the wrong side of entry.";return}
+ const dist=Math.abs(entry-stop),qty=riskTier/dist;
+ $("signalResult").textContent=`PAPER SIGNAL VALIDATED · ${side.toUpperCase()} · Entry ${entry} · Stop ${stop} · Approx units ${qty.toFixed(5)} at $${riskTier} risk. No order sent.`;
+ $("signalCount").textContent=String(Number($("signalCount").textContent)+1);
+};
+$("tierBtn").onclick=()=>{
+ const profit=Number($("profitInput").value);
+ if(profit<100){$("riskMsg").textContent="Not eligible: accumulated realized profit must reach +$100.";return}
+ if(riskTier===50){$("riskMsg").textContent="Risk tier is already $50. No automatic increase beyond this.";return}
+ if(confirm("Confirm manual change from $25 to $50 risk per trade?")){riskTier=50;$("riskTier").textContent="$50";$("riskMsg").textContent="Manual approval confirmed. Risk tier is now $50."}else{$("riskMsg").textContent="No change made. Risk remains $25."}
+};
+$("checkRisk").onclick=()=>{
+ const e=Number($("entry").value),s=Number($("stop").value),dir=$("direction").value;
+ if(!(e>0&&s>0&&e!==s)){$("riskResult").textContent="Enter valid, different entry and stop prices.";return}
+ if((dir==="long"&&s>=e)||(dir==="short"&&s<=e)){$("riskResult").textContent="Invalid stop placement for selected direction.";return}
+ const dist=Math.abs(e-s),units=riskTier/dist;
+ $("riskResult").textContent=`PAPER CALCULATION · Risk $${riskTier} · Stop distance ${dist.toFixed(4)} · Approx units ${units.toFixed(6)}. Confirm contract specifications and fees separately.`;
+};
+function renderTrades(){
+ const body=$("tradeRows");body.innerHTML="";
+ if(!trades.length){body.innerHTML='<tr><td colspan="6" class="muted">No trades logged.</td></tr>'}
+ trades.slice().reverse().forEach(t=>{const tr=document.createElement("tr");[t.time,t.asset,t.side,t.entry,t.exit,(t.pnl>=0?"+":"")+t.pnl.toFixed(2)].forEach((v,i)=>{const td=document.createElement("td");td.textContent=v;if(i===5)td.className=t.pnl>=0?"positive":"negative";tr.appendChild(td)});body.appendChild(tr)});
+ const total=trades.reduce((a,t)=>a+t.pnl,0);$("journalSummary").textContent=`${trades.length} paper trades · realized journal P&L ${total>=0?"+":""}$${total.toFixed(2)}. Stored locally in this browser.`;
+ $("pnl").textContent=trades.length?(total>=0?"+":"")+"$"+total.toFixed(2):"No journal P&L";
+}
+$("logTrade").onclick=()=>{
+ const asset=$("tradeAsset").value.trim()||"XAUUSDT",side=$("tradeSide").value,e=Number($("tradeEntry").value),x=Number($("tradeExit").value),p=Number($("tradePnl").value);
+ if(!(e>0&&x>0&&Number.isFinite(p))){toast("Enter valid entry, exit and P&L");return}
+ trades.push({time:new Date().toLocaleString(),asset,side,entry:e,exit:x,pnl:p});renderTrades();["tradeEntry","tradeExit","tradePnl"].forEach(id=>$(id).value="");
+};
+$("csvBtn").onclick=async()=>{
+ const f=$("csvFile").files[0];if(!f){$("csvStatus").textContent="Choose a CSV file first.";return}
+ const text=await f.text(),lines=text.split(/\r?\n/).filter(Boolean),headers=(lines[0]||"").split(",");
+ $("csvStatus").textContent=`Loaded ${f.name}: ${Math.max(0,lines.length-1)} data rows. Header inspection only; no backtest run.`;
+ $("csvPreview").textContent="Headers: "+headers.join(" · ")+"\nSample row: "+(lines[1]||"No rows");
+};
+$("sendCommand").onclick=()=>{
+ const c=$("command").value.trim().toLowerCase();if(!c)return;
+ if(c==="help")logCommand("Commands: help, status, connect, disconnect, lock, rooms, risk");
+ else if(c==="status")logCommand(`Mode PAPER · feed ${socket&&socket.readyState===1?"socket open":"not connected"} · valid quote ${lastPrice??"none"} · risk $${riskTier} · execution LOCKED`);
+ else if(c==="connect"){connect();logCommand("Connecting to configured Railway feed.");}
+ else if(c==="disconnect"||c==="lock"){disconnect();logCommand("Feed disconnected. Execution remains locked.");}
+ else if(c==="rooms")logCommand("Rooms: CEO, Strategy, News, Research, Risk, Journal.");
+ else if(c==="risk")logCommand(`Risk tier $${riskTier}; hard loss limit $300; daily stop $50; no fixed trade-count cap.`);
+ else logCommand("Unknown local command. Type help.");
+ $("command").value="";
+};
+renderTrades();
+</script>
+</body>
+</html>
