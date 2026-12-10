@@ -59,7 +59,7 @@ export async function runAgency(ctx) {
 
   const usable = Object.fromEntries(TFS.filter((tf) => facts[tf].enough).map((tf) => [tf, facts[tf]]));
   const input = { symbol: 'XAUUSDT', livePrice: price, facts: usable };
-  const barKey = `${facts['5m'].lastBarTime}:${facts['30m'].lastBarTime}:${facts['1h'].lastBarTime}`;
+  const barKey = `${facts['5m'].lastBarTime}:${facts['30m'].lastBarTime}:${facts['1h'].lastBarTime}:${price}`;
 
   let reports;
   if (cache.key === barKey && cache.reports) {
