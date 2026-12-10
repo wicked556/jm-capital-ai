@@ -64,9 +64,16 @@ export async function askAgent({ system, input, model = 'fast', maxTokens = 1200
         body,
       });
       if (!res.ok) {
-        lastError = `API returned ${res.status}`;
-        if (res.status === 429 || res.status >= 500) continue; // retry once
-        return { status: 'error', error: lastError };
+        let detail = {};
+        try { detail = await res.json(); } catch {}
+        const apiError = detail?.error || detail;
+        const message = typeof apiError?.message === 'string' ? apiError.message.slice(0, 240) : 'No provider message returned';
+        const type = typeof apiError?.type === 'string' ? apiError.type : 'unknown_error';
+        const param = typeof apiError?.param === 'string' ? apiError.param : null;
+        const requestId = res.headers.get('request-id') || res.headers.get('x-request-id') || null;
+        lastError = `Anthropic HTTP ${res.status} (${type}): ${message}`;
+        if (res.status === 429 || res.status >= 500) continue; // retry transient failures only
+        return { status: 'error', error: lastError, provider: 'anthropic', httpStatus: res.status, ...(param ? { param } : {}), ...(requestId ? { requestId } : {}) };
       }
       const json = await res.json();
       tokensIn += json.usage?.input_tokens || 0;
