@@ -52,7 +52,7 @@ test("submits a protected limit only after account, policy, market and durable-l
     if (url.endsWith("/v1/markets")) {
       return new Response(JSON.stringify({ data: [{
         market_id: "binance|XAUUSDT", default_venue: true, trading_enabled: true,
-        contract_size: 1, size_step: 0.01, min_size: 0.01, min_notional: 10, tick_size: 0.01,
+        contract_size: 1, size_step: 0.01, min_size: 0.01, min_notional: 10, tick_size: 0.01, max_leverage: 20,
       }] }), { status: 200 });
     }
     if (url.endsWith("/v1/orders")) {
