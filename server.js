@@ -14,6 +14,7 @@ import { createDurableStore } from "./agents/durableStore.mjs";
 import pg from "pg";
 import { summarizeReconciliation } from "./agents/accountReconcile.mjs";
 import { resolveAccountId, configuredAccountId } from "./agents/accountSelection.mjs";
+import { createLiveExecution } from "./agents/mfpLiveExecution.mjs";
 
 // Optional default MyFundedPerps account (id only, never a secret). ?account_id= still wins.
 const TRACKED = configuredAccountId(process.env.MFP_ACCOUNT_ID);
@@ -24,6 +25,7 @@ const PROVIDER = process.env.MFP_PROVIDER;  // e.g. binance
 const API_KEY = process.env.FP_API_KEY;
 const durableStore = createDurableStore({ PoolImpl: pg.Pool });
 const accountStream = createAccountStream({ apiKey: API_KEY, store: durableStore });
+const liveExecution = createLiveExecution({ ledger: durableStore, reconcile: reconcileLiveAccount });
 const DASHBOARD_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.html");
 const UPSTREAM = process.env.MFP_STREAM_URL || "wss://api-stream.myfundedperpetuals.com/v1/market-data";
 const INTERVALS = ["1m", "5m", "15m", "30m", "1h"];
@@ -103,6 +105,96 @@ async function mfpGet(pathname) {
     }
     return body;
   } finally { clearTimeout(timer); }
+}
+
+
+function apiData(payload) { return payload && typeof payload === "object" && "data" in payload ? payload.data : payload; }
+function apiRecords(payload) {
+  const value = apiData(payload);
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.items)) return value.items;
+  if (Array.isArray(value?.results)) return value.results;
+  return [];
+}
+function isRecordCollection(payload) {
+  const value = apiData(payload);
+  return Array.isArray(value) || Array.isArray(value?.items) || Array.isArray(value?.results);
+}
+
+// Fresh MFP snapshots are the source of truth for the live risk gate.
+// Missing marks, rule percentages, pagination, or fill timestamps fail closed.
+async function reconcileLiveAccount(accountId) {
+  const [accountPayload, positionsPayload, ordersPayload] = await Promise.all([
+    mfpGet("/v1/accounts/" + encodeURIComponent(accountId)),
+    mfpGet("/v1/positions?account_id=" + encodeURIComponent(accountId)),
+    mfpGet("/v1/orders?account_id=" + encodeURIComponent(accountId) + "&status=working")
+  ]);
+  const account = apiData(accountPayload);
+  const risk = account?.risk;
+  const positions = apiRecords(positionsPayload);
+  const workingOrders = apiRecords(ordersPayload);
+  const startOfUtcDay = Math.floor(Date.now() / 86400000) * 86400000;
+  const todayOpeningOrderIds = new Set();
+  let cursor = null;
+  let pages = 0;
+  let fillsComplete = false;
+
+  do {
+    const query = new URLSearchParams({ account_id: accountId, limit: "100" });
+    if (cursor) query.set("cursor", cursor);
+    const page = await mfpGet("/v1/fills?" + query.toString());
+    const rows = apiRecords(page);
+    for (const fill of rows) {
+      const rawSettledAt = Number(fill.settled_at);
+      if (!Number.isFinite(rawSettledAt)) throw new Error("MFP fill history omitted settled_at; daily trade count cannot be verified.");
+      const settledAt = rawSettledAt < 1e12 ? rawSettledAt * 1000 : rawSettledAt;
+      if (settledAt >= startOfUtcDay && fill.reduce_only !== true) {
+        if (!fill.client_order_id) throw new Error("MFP fill history omitted client_order_id; duplicate/partial fill trade count cannot be verified.");
+        todayOpeningOrderIds.add(String(fill.client_order_id));
+      }
+    }
+    pages++;
+    const pageData = apiData(page);
+    const hasMore = page?.has_more === true || pageData?.has_more === true;
+    cursor = page?.next_cursor || pageData?.next_cursor || null;
+    if (!hasMore) { fillsComplete = true; break; }
+    if (!cursor || pages >= 20) break;
+    const oldest = rows.length ? Math.min(...rows.map((x) => { const n = Number(x.settled_at); return n < 1e12 ? n * 1000 : n; })) : Infinity;
+    if (oldest < startOfUtcDay) { fillsComplete = true; break; }
+  } while (true);
+
+  const startingBalance = Number(account?.starting_balance);
+  const dailyPctRaw = Number(risk?.requirements?.daily_loss_pct);
+  const maxPctRaw = Number(risk?.requirements?.max_drawdown_pct);
+  const dailyPct = dailyPctRaw > 1 ? dailyPctRaw / 100 : dailyPctRaw;
+  const maxPct = maxPctRaw > 1 ? maxPctRaw / 100 : maxPctRaw;
+  const dailyLimit = startingBalance * dailyPct;
+  const maxDrawdownLimit = startingBalance * maxPct;
+  const dailyRoom = Number(risk?.daily_loss_room);
+  const drawdownRoom = Number(risk?.max_drawdown_room);
+  const marksVerified = risk?.marks_complete === true && Number.isFinite(Number(risk?.equity)) && Number(risk?.equity) > 0;
+  const rulesVerified = Number.isFinite(startingBalance) && startingBalance > 0 &&
+    Number.isFinite(dailyLimit) && dailyLimit > 0 && Number.isFinite(maxDrawdownLimit) && maxDrawdownLimit > 0 &&
+    risk?.daily_loss_room != null && risk?.max_drawdown_room != null &&
+    Number.isFinite(dailyRoom) && Number.isFinite(drawdownRoom);
+  const verified = Boolean(account?.id === accountId && account?.status === "active" && marksVerified);
+  const positionsVerified = verified && isRecordCollection(positionsPayload);
+  const workingOrdersVerified = verified && isRecordCollection(ordersPayload);
+  const riskVerified = verified && positionsVerified && workingOrdersVerified && rulesVerified && fillsComplete;
+  const dailyLoss = riskVerified ? Math.max(0, dailyLimit - dailyRoom) : null;
+  const totalLoss = riskVerified ? Math.max(0, startingBalance - Number(risk.equity), maxDrawdownLimit - drawdownRoom) : null;
+  const openPositions = positions.filter((p) => Number(p.size ?? p.position_size ?? 0) !== 0).length;
+  const openOrders = workingOrders.filter((o) => !["filled", "canceled", "rejected", "expired"].includes(String(o.status || "").toLowerCase())).length;
+
+  return {
+    verified, riskVerified, positionsVerified, workingOrdersVerified,
+    accountId, dailyLoss, totalLoss, openPositions, openOrders, tradesToday: todayOpeningOrderIds.size,
+    equity: Number(risk?.equity), availableBalance: Number(risk?.available_balance),
+    riskState: riskVerified ? {
+      totalLoss, dailyLoss, openPositions, tradesToday: todayOpeningOrderIds.size,
+      realizedProfit: 0, approvedRiskTier: 25
+    } : null
+  };
 }
 
 function safeAccountId(req, res) {
@@ -218,7 +310,7 @@ const server = http.createServer((req, res) => {
       aiConfigured: isConfigured(),
       adminKeyConfigured: Boolean(process.env.ADMIN_KEY),
       accountApiConfigured: Boolean(API_KEY),
-      thirdPartyAutomationApproved: process.env.MFP_APPROVED_API_PARTNER === "true",
+      officialApiTradeScopeConfigured: Boolean(API_KEY && API_KEY.startsWith("fp_live_")) && process.env.MFP_API_TRADE_SCOPE === "true",
       accountSyncMode: accountStream.state.ready ? "streaming_read_only" : "not_ready",
       accountStreamConnected: accountStream.state.connected,
       accountStreamSnapshotReady: accountStream.state.ready,
@@ -226,7 +318,7 @@ const server = http.createServer((req, res) => {
       liveOrderExecution: false,
       durableStateStoreConfigured: durableStore.status.configured,
       durableStateStoreReady: durableStore.status.ready && accountStream.state.durableReady,
-      durableTradeLedger: false,
+      durableTradeLedger: durableStore.status.ready,
       tradeJournalWrites: false,
       brokerContractSizingVerified: false
     };
@@ -234,17 +326,21 @@ const server = http.createServer((req, res) => {
     if (!checks.marketFeedLive) blockers.push("A fresh verified market feed is required.");
     if (!checks.aiConfigured) blockers.push("ANTHROPIC_API_KEY is not configured.");
     if (!accountStream.state.ready) blockers.push("MyFundedPerps account stream has not completed an authoritative snapshot.");
-    if (!checks.thirdPartyAutomationApproved) blockers.push("Written MyFundedPerps Approved API Partner authorization for third-party automation has not been confirmed; live automation is prohibited until approved.");
-    blockers.push("MyFundedPerps integration is read-only; order placement is not implemented.");
-    blockers.push("Broker contract sizing and order semantics have not been verified.");
+    if (!checks.officialApiTradeScopeConfigured) blockers.push("Verify Live and Read And Trade API-key scope; set MFP_API_TRADE_SCOPE=true after confirming it in API Key Settings.");
+    if (!liveExecution.state.enabled) blockers.push("Live execution remains disabled until both Railway live-enable switches are deliberately enabled.");
+    if (!(process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id)) blockers.push("The exact purchased MyFundedPerps account ID has not been configured.");
+    if (!process.env.MFP_MARKET_ID) blockers.push("The exact selected XAU market ID has not been configured.");
+    blockers.push("Live execution is currently user-triggered from the dashboard; unattended scheduling is not enabled.");
+    blockers.push("Live XAU market metadata and contract sizing must be fetched and validated at runtime before every order.");
     if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
     else if (!durableStore.status.ready || !accountStream.state.durableReady) blockers.push("PostgreSQL durable state store is not initialized and writing successfully.");
     blockers.push("REST account reconciliation has not been verified against a connected challenge account.");
     blockers.push("Paper execution state is currently process-memory only; persistent trade lifecycle recovery is not implemented.");
-    blockers.push("No verified unattended strategy scheduler or live execution path is enabled.");
+    blockers.push("Unattended strategy scheduling and full order/position lifecycle recovery are not enabled.");
     sendJson(res, 200, {
       service: "JM CAPITAL AI",
       mode: "paper_read_only",
+      liveExecutionAdapter: { enabled: liveExecution.state.enabled, lastAttemptAt: liveExecution.state.lastAttemptAt, lastOrderId: liveExecution.state.lastOrderId, lastError: liveExecution.state.lastError },
       trackedAccountId: TRACKED.id,
       accountSelectionError: Boolean(TRACKED.error),
       readyForMarketAnalysis: checks.marketFeedLive && checks.aiConfigured,
@@ -355,17 +451,50 @@ const server = http.createServer((req, res) => {
         let body = {};
         try { body = raw ? JSON.parse(raw) : {}; } catch { sendJson(res, 400, { status: "invalid_json" }); return; }
         const command = String(body.command || "CEO, analyze XAUUSDT using the latest closed candles.").trim().slice(0, 1200);
+        const liveRequested = body.executionMode === "live";
+        let liveSnapshot = null;
+        const liveAccountId = process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id || "";
+        if (liveRequested) {
+          if (!liveExecution.state.enabled || process.env.MFP_API_TRADE_SCOPE !== "true") {
+            sendJson(res, 423, { status: "live_execution_locked", message: "Live execution requires the explicit Railway live-enable switches and confirmed Live / Read And Trade key scope." }); return;
+          }
+          if (!liveAccountId || !process.env.MFP_MARKET_ID) {
+            sendJson(res, 409, { status: "live_account_not_configured", message: "Set the exact purchased MFP account ID and market ID in Railway before requesting live execution." }); return;
+          }
+          liveSnapshot = await reconcileLiveAccount(liveAccountId);
+          if (!liveSnapshot.riskVerified || !liveSnapshot.riskState) {
+            sendJson(res, 503, { status: "live_risk_snapshot_incomplete", message: "MFP account marks, loss-room rules, positions, working orders, or today's fill history could not be fully verified. No order was sent." }); return;
+          }
+        }
         const current = pickPrice();
         if (!current || !Number.isFinite(current.price)) { sendJson(res, 503, { status: "no_live_price" }); return; }
-        const result = await runAgency({ candles, price: current.price, state: PAPER_RISK_STATE, command });
+        const result = await runAgency({
+          candles, price: current.price, state: PAPER_RISK_STATE, command,
+          ...(liveRequested ? { riskState: liveSnapshot.riskState, liveExecutionRequested: true } : {})
+        });
+        let liveExecutionResult = null;
+        if (liveRequested) {
+          if (result.status === "ok" && result.decision === "propose_paper_trade" && result.proposal?.grade === "A+") {
+            liveExecutionResult = await liveExecution.placeProtectedLimit(result.proposal, {
+              approved: true, accountId: liveAccountId, riskUsd: result.proposal.riskUsd
+            });
+          } else {
+            liveExecutionResult = { status: "not_submitted", reason: "The agency did not produce a fully approved A+ setup." };
+          }
+        }
         lastAgencyAt = new Date().toISOString();
         lastAgencyResult = result;
         broadcast({ type: "agency", at: lastAgencyAt, result });
-        sendJson(res, 200, { ...result, at: lastAgencyAt, usage: usage(),
-          riskStateNote: "Paper-only default risk state; no broker/account balance or open positions are connected." });
+        sendJson(res, 200, {
+          ...result, at: lastAgencyAt, usage: usage(),
+          executionMode: liveRequested ? "live_api" : result.executionMode,
+          liveOrderExecution: liveExecutionResult?.status === "submitted",
+          liveExecution: liveExecutionResult,
+          riskStateNote: liveRequested ? "Fresh MyFundedPerps account risk, positions, working orders, policy and fill history were checked before execution." : "Paper-only default risk state; no broker/account balance or open positions are connected."
+        });
       } catch (error) {
         log("agency request failed: " + (error?.message || "unknown error"));
-        sendJson(res, 500, { status: "agency_error", message: "Agency analysis failed. Check server logs." });
+        sendJson(res, 500, { status: "agency_error", message: String(error?.message || "Agency analysis failed.").slice(0, 300) });
       } finally { agencyBusy = false; }
     });
   } else { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not found" })); }
