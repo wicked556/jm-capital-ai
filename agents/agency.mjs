@@ -116,8 +116,8 @@ export async function runAgency(ctx) {
   // Prefer a nearby unmitigated FVG/OB midpoint as a limit-entry reference; otherwise use live price.
   const zones = [...fvgNow, ...obNow]
     .filter(z => directional(z.type, 'bull', 'bear') === side && Number.isFinite(z.low) && Number.isFinite(z.high) && z.high > z.low)
-    .map(z => ({ ...z, midpoint: (z.low + z.high) / 2, source: fvgNow.includes(z) ? 'FVG' : 'order block' }))
-    .filter(z => Math.abs(z.midpoint - price) <= 0.6 * f.atr)
+    .map(z => ({ ...z, midpoint: (z.low + z.high) / 2, source: z.idx !== undefined && fvgNow.some(g => g.idx === z.idx && g.type === z.type) ? 'FVG' : 'order block' }))
+    .filter(z => Math.abs(z.midpoint - price) <= 0.6 * f.atr && (side === 'long' ? z.midpoint <= price : z.midpoint >= price))
     .sort((a,b) => Math.abs(a.midpoint-price) - Math.abs(b.midpoint-price));
   const entry = eligible ? (zones[0]?.midpoint ?? price) : null;
   const swingCandidates = side === 'long'
@@ -125,7 +125,7 @@ export async function runAgency(ctx) {
     : side === 'short'
       ? [...f.swingHighs.map(x => x.price), ...obNow.filter(x => x.type === 'bear').map(x => x.high), ...fvgNow.filter(x => x.type === 'bear').map(x => x.high)]
       : [];
-  const validAnchors = swingCandidates.filter(x => Number.isFinite(x) && (side === 'long' ? x < entry : x > entry));
+  const validAnchors = swingCandidates.filter(x => Number.isFinite(x) && Math.abs(x - entry) <= 3 * f.atr && (side === 'long' ? x < entry : x > entry));
   const anchor = validAnchors.length ? (side === 'long' ? Math.min(...validAnchors) : Math.max(...validAnchors)) : null;
   const minStopDistance = Math.max(f.atr * 0.8, entry * 0.0005);
   const stop = eligible ? (side === 'long'
