@@ -536,9 +536,23 @@ const server = http.createServer((req, res) => {
   } else if (route === "/api/myfundedperps/fills" && req.method === "GET") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
     const accountId = safeAccountId(req, res); if (!accountId) return;
-    mfpGet("/v1/fills?account_id=" + encodeURIComponent(accountId)).then(data =>
-      sendJson(res, 200, { status: "ok", accessMode: "read_only", fills: data }))
-      .catch(error => sendJson(res, error.status || 502, { status: "account_sync_error", message: error.message }));
+    (async () => {
+      const rows = []; let cursor = null, pages = 0, paginationComplete = false;
+      do {
+        const query = new URLSearchParams({ account_id: accountId, limit: "100" });
+        if (cursor) query.set("cursor", cursor);
+        const page = await mfpGet("/v1/fills?" + query.toString());
+        rows.push(...apiRecords(page));
+        const data = apiData(page);
+        const hasMore = page?.has_more === true || data?.has_more === true;
+        cursor = page?.next_cursor || data?.next_cursor || null;
+        pages++;
+        if (!hasMore) { paginationComplete = page?.has_more === false || data?.has_more === false; break; }
+        if (!cursor || pages >= 20) break;
+      } while (true);
+      sendJson(res, 200, { status: "ok", accessMode: "read_only",
+        fills: { items: rows, has_more: !paginationComplete }, paginationComplete, pages });
+    })().catch(error => sendJson(res, error.status || 502, { status: "account_sync_error", message: error.message }));
   } else if (route === "/api/myfundedperps/policy" && req.method === "GET") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
     const accountId = safeAccountId(req, res); if (!accountId) return;
