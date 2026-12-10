@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import WebSocket, { WebSocketServer } from "ws";
-import { runAgency } from "./agents/agency.mjs";
+import { runAgency, getPaperBrokerStatus, markPaperPrice, activatePaperKillSwitch } from "./agents/agency.mjs";
 import { isConfigured, usage } from "./agents/llm.mjs";
 import { createAccountStream } from "./agents/mfpAccountStream.mjs";
 import { createDurableStore } from "./agents/durableStore.mjs";
@@ -116,6 +116,8 @@ function onTick(e) {
   const rec = { price, kind: e.kind || "unknown", time: Number(e.time) || null, receivedAt: e.receivedAt || null,
     provider: e.provider, symbol: e.symbol, seen: Date.now() };
   S.ticks[rec.kind] = rec; S.lastTickAt = rec.seen; S.ticksIn++;
+  const paperClosures = markPaperPrice(price);
+  if (paperClosures.length) broadcast({ type: "paper_positions_closed", positions: paperClosures });
   const best = pickPrice(); S.price = best.price; broadcast(tickOut(best));
 }
 let lastQuoteSent = 0;
@@ -193,9 +195,15 @@ const server = http.createServer((req, res) => {
     sendJson(res, 200, {
       service: "JM CAPITAL AI", ...statusObj(), price: S.price, framesIn: S.framesIn, ticksIn: S.ticksIn,
       agency: { configured: isConfigured(), busy: agencyBusy, lastRunAt: lastAgencyAt, usage: usage(),
-        executionMode: "paper_analysis_only", orderExecutionEnabled: false }
+        executionMode: "paper_simulation_only", paper: getPaperBrokerStatus(), orderExecutionEnabled: false }
     });
 
+  } else if (route === "/api/paper/status" && req.method === "GET") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
+    sendJson(res, 200, { ...getPaperBrokerStatus(), liveOrderExecution: false });
+  } else if (route === "/api/paper/kill" && req.method === "POST") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
+    sendJson(res, 200, { status: "paper_kill_switch_activated", ...activatePaperKillSwitch(), liveOrderExecution: false });
   } else if (route === "/api/readiness" && req.method === "GET") {
     const feed = feedState();
     const checks = {
@@ -227,7 +235,8 @@ const server = http.createServer((req, res) => {
     if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
     else if (!durableStore.status.ready || !accountStream.state.durableReady) blockers.push("PostgreSQL durable state store is not initialized and writing successfully.");
     blockers.push("REST account reconciliation has not been verified against a connected challenge account.");
-    blockers.push("The durable trade journal schema exists, but trade lifecycle writes are not implemented.");
+    blockers.push("Paper execution state is currently process-memory only; persistent trade lifecycle recovery is not implemented.");
+    blockers.push("No verified unattended strategy scheduler or live execution path is enabled.");
     sendJson(res, 200, {
       service: "JM CAPITAL AI",
       mode: "paper_read_only",
