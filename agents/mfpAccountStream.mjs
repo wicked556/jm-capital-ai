@@ -61,14 +61,14 @@ export function applyAccountFrame(state, frame, now = isoNow()) {
   return state;
 }
 
-export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange = () => {}, WebSocketImpl = WebSocket, now = () => Date.now() } = {}) {
+export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange = () => {}, WebSocketImpl = WebSocket, now = () => Date.now(), store = null } = {}) {
   const state = {
     mode: 'disabled', connected: false, ready: false, snapshotComplete: false,
     environment: null, streamId: null, resumed: false, lastSeq: 0,
     lastSeqAt: null, lastFrameAt: null, lastEventAt: null, lastError: null,
     accounts: {}, orders: {}, positions: {}, fills: {}, priceAlerts: {},
     snapshots: 0, events: 0, reconnects: 0, stale: false,
-    replayComplete: false, incompleteAccounts: []
+    replayComplete: false, incompleteAccounts: [], durableReady: false, persistenceError: null
   };
   let socket = null, retry = null, staleTimer = null, stopped = false, backoff = 1000;
   const publish = () => { try { onChange({ ...state }); } catch {} };
@@ -114,6 +114,18 @@ export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange 
       try { frame = JSON.parse(raw.toString()); }
       catch { state.lastError = 'invalid_json_frame'; publish(); return; }
       applyAccountFrame(state, frame, isoNow());
+      if (store?.status?.configured) {
+        try {
+          await store.persistFrame(frame, state);
+          state.durableReady = true;
+          state.persistenceError = null;
+        } catch (error) {
+          state.durableReady = false;
+          state.ready = false;
+          state.persistenceError = error.message || 'durable_write_failed';
+          state.mode = 'persistence_error';
+        }
+      }
       publish();
     });
     socket.on('error', err => { state.lastError = err.message || 'account_stream_socket_error'; publish(); });
@@ -130,7 +142,33 @@ export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange 
       publish();
     });
   };
-  connect();
+  const start = async () => {
+    if (store?.status?.configured) {
+      try {
+        await store.initialize();
+        const saved = await store.load();
+        if (saved?.state) {
+          Object.assign(state, saved.state);
+          state.streamId = saved.streamId || state.streamId;
+          state.lastSeq = saved.lastSeq || state.lastSeq;
+          state.lastSeqAt = saved.lastSeqAt || state.lastSeqAt;
+          state.durableReady = true;
+          state.ready = false;
+          state.mode = 'restored_waiting_for_stream';
+        } else state.durableReady = true;
+      } catch (error) {
+        state.durableReady = false;
+        state.ready = false;
+        state.mode = 'durable_store_unavailable';
+        state.persistenceError = error.message || 'database_initialization_failed';
+        state.lastError = 'Durable database unavailable; account state is not safe to use.';
+        publish();
+        return;
+      }
+    }
+    connect();
+  };
+  start();
   return {
     state,
     close() { stopped = true; clearTimers(); if (socket) socket.close(); state.mode = 'stopped'; state.connected = false; state.ready = false; publish(); }
