@@ -105,7 +105,9 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
     const minSize = Number(market.min_size);
     const minNotional = Number(market.min_notional);
     const tickSize = Number(market.tick_size);
-    if (![contractMultiplier, sizeStep, minSize, minNotional, tickSize].every(positive)) throw new Error("MFP market metadata is incomplete; contract size, size step, min size, min notional, and tick size must be verified.");
+    const maxLeverage = Number(market.max_leverage);
+    if (![contractMultiplier, sizeStep, minSize, minNotional, tickSize, maxLeverage].every(positive)) throw new Error("MFP market metadata is incomplete; contract size, size step, min size, min notional, tick size, and max leverage must be verified.");
+    if (config.leverage > maxLeverage) throw new Error("Configured leverage exceeds the MFP market maximum.");
     const order = buildProtectedLimitOrder({
       accountId: config.accountId, marketId: config.marketId,
       side: proposal.side === "long" ? "buy" : proposal.side === "short" ? "sell" : null,
