@@ -44,6 +44,20 @@ footer{color:#61778b;font-size:10px;text-align:center;padding:25px 10px}
 </div></div></div>
 <div class="panel"><div class="panelhead"><h3>SYSTEM EVENT LOG</h3><span class="tag">LATEST EVENTS</span></div><div class="panelbody"><div class="feedlog" id="events"><div>Agency interface loaded. Waiting for backend stream.</div></div></div></div>
 </section>
+<section class="layout">
+<div class="panel"><div class="panelhead"><h3>MYFUNDPERP ACCOUNT SYNC</h3><span class="tag">READ ONLY</span></div><div class="panelbody">
+<p class="consolehint">Connects through the official MyFundedPerps REST API using the server-side FP_API_KEY. This panel can read accounts and risk snapshots only; it cannot place or change orders.</p>
+<div class="console-actions"><button class="btn" id="loadMfp">LOAD MY ACCOUNTS</button><span class="consolehint" id="mfpState">Not checked yet</span></div>
+<pre id="mfpOutput">Account data has not been requested.</pre>
+</div></div>
+<div class="panel"><div class="panelhead"><h3>ACCOUNT SAFETY</h3><span class="tag">NO EXECUTION</span></div><div class="panelbody">
+<div class="row"><span>API permission requested</span><strong>READ ONLY</strong></div>
+<div class="row"><span>Order endpoints</span><strong class="green">NOT IMPLEMENTED</strong></div>
+<div class="row"><span>Account risk sync</span><strong>AWAITING ACCOUNT SELECTION</strong></div>
+<div class="row"><span>Paper risk limits</span><strong>$25 base / $50 approved tier</strong></div>
+<div class="row"><span>Hard loss cap</span><strong>$300 configured</strong></div>
+</div></div>
+</section>
 <section class="layout consolebox">
 <div class="panel"><div class="panelhead"><h3>CEO COMMAND CONSOLE</h3><span class="tag">AUTHENTICATED AI</span></div><div class="panelbody">
 <label class="consolehint" for="adminKey">RAILWAY ADMIN_KEY — used only for this browser session</label>
@@ -69,8 +83,10 @@ function tick(t){price=t;$("price").textContent=fmt(t.price);$("priceTime").text
 function updateQuote(){$("bidask").textContent=quote?fmt(quote.bid)+" / "+fmt(quote.ask):"— / —"}
 function renderAgency(result){$("agencyOutput").textContent=JSON.stringify(result,null,2);$("agencyState").textContent=result?.status==="ok"?"Analysis complete":("Status: "+(result?.status||"unknown"))}
 function health(){fetch("/health").then(r=>r.json()).then(s=>{$("health").textContent="HTTP OK";if(s.feed)status(s);if(s.agency){$("agentCount").textContent=s.agency.configured?"06/06":"00/06";$("agencyState").textContent=s.agency.busy?"Agents analyzing…":s.agency.configured?"AI configured • manual run":"Add ANTHROPIC_API_KEY";}}).catch(()=>$("health").textContent="UNREACHABLE")}
+
+async function loadMfp(){const key=$("adminKey").value.trim()||sessionStorage.getItem("jm_admin_key")||"";if(!key){$("mfpState").textContent="Enter ADMIN_KEY in the CEO console first";return}sessionStorage.setItem("jm_admin_key",key);$("loadMfp").disabled=true;$("mfpState").textContent="Reading MyFundedPerps accounts…";try{const r=await fetch("/api/myfundedperps/accounts",{headers:{"x-admin-key":key}});const data=await r.json();$("mfpOutput").textContent=JSON.stringify(data,null,2);$("mfpState").textContent=data.status==="ok"?"Account list received":"Sync: "+(data.status||r.status);log("MyFundedPerps read-only sync: "+(data.status||r.status));}catch(e){$("mfpState").textContent="Connection failed";$("mfpOutput").textContent=String(e)}finally{$("loadMfp").disabled=false}}
 async function runAgency(){const key=$("adminKey").value.trim()||sessionStorage.getItem("jm_admin_key")||"";if(!key){$("agencyState").textContent="Enter ADMIN_KEY first";return}sessionStorage.setItem("jm_admin_key",key);$("agencyState").textContent="Agents analyzing closed candles…";$("runAgency").disabled=true;try{const r=await fetch("/api/agency",{method:"POST",headers:{"content-type":"application/json","x-admin-key":key},body:JSON.stringify({command:$("agencyCommand").value})});const data=await r.json();renderAgency(data);log("Agency analysis: "+(data.status||r.status));}catch(e){$("agencyState").textContent="Request failed — check connection";$("agencyOutput").textContent=String(e)}finally{$("runAgency").disabled=false}}
 
-$("reconnect").onclick=connect;$("refresh").onclick=health;$("runAgency").onclick=runAgency;document.querySelectorAll(".tf").forEach(b=>b.onclick=()=>{tf=b.dataset.tf;$("intervalTag").textContent=tf.toUpperCase();draw()});window.addEventListener("resize",draw);setInterval(()=>{$("clock").textContent=new Date().toLocaleTimeString()},1000);setInterval(health,15000);connect();health();log("Dashboard ready — paper/read-only mode");
+$("reconnect").onclick=connect;$("refresh").onclick=health;$("runAgency").onclick=runAgency;$("loadMfp").onclick=loadMfp;document.querySelectorAll(".tf").forEach(b=>b.onclick=()=>{tf=b.dataset.tf;$("intervalTag").textContent=tf.toUpperCase();draw()});window.addEventListener("resize",draw);setInterval(()=>{$("clock").textContent=new Date().toLocaleTimeString()},1000);setInterval(health,15000);connect();health();log("Dashboard ready — paper/read-only mode");
 })();
 </script></body></html>
