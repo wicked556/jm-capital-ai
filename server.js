@@ -27,7 +27,7 @@ const durableStore = createDurableStore({ PoolImpl: pg.Pool });
 const accountStream = createAccountStream({ apiKey: API_KEY, store: durableStore, onChange: (st) => {
   console.log(new Date().toISOString(), "MFP account stream",
     JSON.stringify({ mode: st.mode, environment: st.environment, connected: st.connected, ready: st.ready,
-      snapshotComplete: st.snapshotComplete, accountCount: Object.keys(st.accounts || {}).length,
+      snapshotComplete: st.snapshotComplete, accountCount: Object.keys(st.accounts || {}).length, configuredAccountPresent: Boolean((process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id) && st.accounts?.[process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id]),
       durableReady: st.durableReady, lastError: st.lastError, persistenceError: st.persistenceError }));
 } });
 const liveExecution = createLiveExecution({ ledger: durableStore, reconcile: reconcileLiveAccount });
