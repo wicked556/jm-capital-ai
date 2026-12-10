@@ -35,9 +35,13 @@ The returned position size is illustrative units only, not a broker lot size. Co
 
 Authenticated routes use the x-admin-key header. Keep all keys in Railway variables only. Never commit secrets or expose them to browser code or AI prompts.
 
+## Durable state storage
+
+The backend now includes an optional PostgreSQL store. When `DATABASE_URL` is present, startup creates the event, checkpoint, trade-journal, and risk-decision tables, restores the last account-stream checkpoint, resumes from its stream cursor, and atomically writes each received stream frame with the updated state. If the configured database cannot initialize or a frame cannot be committed, account-stream readiness is forced closed. Without `DATABASE_URL`, the service remains read-only and reports that state is memory-only. No database is provisioned automatically; attach an approved PostgreSQL service and set `DATABASE_URL` as a Railway reference before expecting durable recovery. The trade journal schema is groundwork only; there is no live order path.
+
 ## Tests
 
-Run npm test for deterministic risk-gate and indicator tests. Run npm start to start the backend.
+Run `npm test` for deterministic risk-gate, indicator, account-stream, and durable-store tests. Run `npm start` to start the backend.
 
 ## Remaining requirements before live automation
 
