@@ -9,6 +9,7 @@ import { createPaperBroker } from './paperBroker.mjs';
 
 const paperBroker = createPaperBroker();
 export const getPaperBrokerStatus = () => paperBroker.status();
+export const activatePaperKillSwitch = () => paperBroker.activateKillSwitch();
 export const markPaperPrice = (price) => paperBroker.markPrice(price);
 
 const DATA_DIR = process.env.DATA_DIR || './data';
