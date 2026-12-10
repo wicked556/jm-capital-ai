@@ -110,22 +110,49 @@ function sendJson(res, code, data) {
 }
 
 
+// Serialize REST reads and back off on provider rate limits. Concurrent dashboard,
+// account-stream reconciliation and manual refreshes must not stampede the MFP API.
+let mfpRequestQueue = Promise.resolve();
+let mfpNextRequestAt = 0;
+const waitMs = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 async function mfpGet(pathname) {
   if (!API_KEY) throw new Error("FP_API_KEY is not configured");
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 12000);
-  try {
-    const response = await fetch("https://developers.myfundedperpetuals.com" + pathname, {
-      method: "GET", signal: ctrl.signal,
-      headers: { Authorization: `Bearer ${API_KEY}`, Accept: "application/json" }
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const error = new Error(`MyFundedPerps API returned HTTP ${response.status}`);
-      error.status = response.status; throw error;
+  const execute = async () => {
+    let lastError;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const spacing = Math.max(0, mfpNextRequestAt - Date.now());
+      if (spacing) await waitMs(spacing);
+      mfpNextRequestAt = Date.now() + 400;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      try {
+        const response = await fetch("https://developers.myfundedperpetuals.com" + pathname, {
+          method: "GET", signal: ctrl.signal,
+          headers: { Authorization: `Bearer ${API_KEY}`, Accept: "application/json" }
+        });
+        const body = await response.json().catch(() => ({}));
+        if (response.status === 429) {
+          const retryHeader = Number(response.headers.get("retry-after"));
+          const retryMs = Number.isFinite(retryHeader) && retryHeader > 0
+            ? Math.min(15000, retryHeader * 1000)
+            : Math.min(8000, 1000 * (2 ** attempt));
+          lastError = new Error(`MyFundedPerps rate limit (HTTP 429); retrying in ${Math.ceil(retryMs / 1000)}s.`);
+          lastError.status = 429;
+          if (attempt < 3) { await waitMs(retryMs); continue; }
+          throw lastError;
+        }
+        if (!response.ok) {
+          const error = new Error(`MyFundedPerps API returned HTTP ${response.status}`);
+          error.status = response.status; throw error;
+        }
+        return body;
+      } finally { clearTimeout(timer); }
     }
-    return body;
-  } finally { clearTimeout(timer); }
+    throw lastError || new Error("MyFundedPerps request failed");
+  };
+  const task = mfpRequestQueue.then(execute, execute);
+  mfpRequestQueue = task.catch(() => {});
+  return task;
 }
 
 
