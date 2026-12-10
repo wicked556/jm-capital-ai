@@ -328,7 +328,7 @@ const server = http.createServer((req, res) => {
     if (!accountStream.state.ready) blockers.push("MyFundedPerps account stream has not completed an authoritative snapshot.");
     if (!checks.officialApiTradeScopeConfigured) blockers.push("Verify Live and Read And Trade API-key scope; set MFP_API_TRADE_SCOPE=true after confirming it in API Key Settings.");
     if (!liveExecution.state.enabled) blockers.push("Live execution remains disabled until both Railway live-enable switches are deliberately enabled.");
-    if (!process.env.MFP_LIVE_ACCOUNT_ID) blockers.push("The exact purchased MyFundedPerps account ID has not been configured.");
+    if (!(process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id)) blockers.push("The exact purchased MyFundedPerps account ID has not been configured.");
     if (!process.env.MFP_MARKET_ID) blockers.push("The exact selected XAU market ID has not been configured.");
     blockers.push("Live execution is currently user-triggered from the dashboard; unattended scheduling is not enabled.");
     blockers.push("Live XAU market metadata and contract sizing must be fetched and validated at runtime before every order.");
@@ -453,7 +453,7 @@ const server = http.createServer((req, res) => {
         const command = String(body.command || "CEO, analyze XAUUSDT using the latest closed candles.").trim().slice(0, 1200);
         const liveRequested = body.executionMode === "live";
         let liveSnapshot = null;
-        const liveAccountId = process.env.MFP_LIVE_ACCOUNT_ID || "";
+        const liveAccountId = process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id || "";
         if (liveRequested) {
           if (!liveExecution.state.enabled || process.env.MFP_API_TRADE_SCOPE !== "true") {
             sendJson(res, 423, { status: "live_execution_locked", message: "Live execution requires the explicit Railway live-enable switches and confirmed Live / Read And Trade key scope." }); return;
