@@ -107,7 +107,7 @@ test("blocks live order if MFP account policy is restricted", async () => {
     fetchImpl: async () => new Response(JSON.stringify({ data: {
       manual_trading_blocked: true, opening_exposure_restricted: false,
     } }), { status: 200 }),
-    ledger: { async createIntent() { throw new Error("should not create intent"); } },
+    ledger: { async createIntent() { throw new Error("should not create intent"); }, async markSubmitted() {}, async markUncertain() {} },
     reconcile: async (accountId) => ({
       verified: true, accountId, riskVerified: true, positionsVerified: true, workingOrdersVerified: true,
       dailyLoss: 0, totalLoss: 0, openPositions: 0, tradesToday: 0, openOrders: 0,
