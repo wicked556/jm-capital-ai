@@ -86,7 +86,7 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
     const policy = policyPayload?.policy || policyPayload;
     if (!policy || typeof policy.manual_trading_blocked !== "boolean" || typeof policy.opening_exposure_restricted !== "boolean") throw new Error("MFP trading-policy snapshot is incomplete; live execution is locked.");
     if (policy.manual_trading_blocked || policy.opening_exposure_restricted || policy.copy_scope_blocked === true || policy.copy_follower_locked === true || policy.restriction || policy.competition) throw new Error("MFP account policy reports an account restriction or lock; opening orders are blocked.");
-    if (policy.trading_halt && (policy.trading_halt.active === true || policy.trading_halt.halted === true)) throw new Error("MFP reports an active trading halt.");
+    if (policy.trading_halt === true || policy.trading_halt?.active === true || policy.trading_halt?.halted === true) throw new Error("MFP reports an active trading halt.");
     if (!riskState?.approved || riskState.accountId !== config.accountId) throw new Error("A fresh deterministic risk approval for this exact account is required.");
     if (!positive(riskState.riskUsd) || riskState.riskUsd > 25) throw new Error("Initial live risk is capped at $25 per trade.");
     if (![snapshot.dailyLoss, snapshot.totalLoss, snapshot.openPositions, snapshot.tradesToday, snapshot.openOrders].every((n) => Number.isFinite(Number(n)) && Number(n) >= 0)) throw new Error("Account risk and exposure fields are incomplete; live execution is locked.");
@@ -100,6 +100,8 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
     const market = marketRows.find((row) => row?.market_id === config.marketId || row?.id === config.marketId);
     if (!market) throw new Error("Configured market was not found in the authenticated MFP market list.");
     if (market.default_venue === false || market.reduce_only === true || market.trading_enabled === false || market.status === "inactive") throw new Error("Configured market is not the selected venue for new exposure.");
+    const haltedCategories = policy.trading_halt?.halted_categories || policy.trading_halt?.categories || [];
+    if (Array.isArray(haltedCategories) && market.category && haltedCategories.includes(market.category)) throw new Error("MFP has halted new exposure for this market category.");
     const contractMultiplier = Number(market.contract_size);
     const sizeStep = Number(market.size_step);
     const minSize = Number(market.min_size);
