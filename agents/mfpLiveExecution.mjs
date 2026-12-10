@@ -94,6 +94,9 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
     if (Number(snapshot.totalLoss) + riskState.riskUsd > 300) throw new Error("Maximum loss limit would be exceeded.");
     if (Number(snapshot.openPositions) >= 2 || Number(snapshot.tradesToday) >= 2) throw new Error("Account trade or position limit reached.");
     if (Number(snapshot.openOrders) >= 2) throw new Error("Working-order cap reached; reconcile before another entry.");
+    if (!Array.isArray(snapshot.positions) || !Array.isArray(snapshot.workingOrders)) throw new Error("Detailed positions and working orders are required to protect existing exits.");
+    if (snapshot.positions.some((position) => position.market_id === config.marketId && Number(position.size) > 0)) throw new Error("An open position already exists on this market; refusing to overlap or replace its protective exits.");
+    if (snapshot.workingOrders.some((working) => working.market_id === config.marketId && !["filled", "canceled", "rejected", "expired"].includes(String(working.status || "").toLowerCase()))) throw new Error("A working order already exists on this market; refusing duplicate exposure.");
 
     const marketPayload = await api("/v1/markets");
     const marketRows = Array.isArray(marketPayload) ? marketPayload : Array.isArray(marketPayload?.items) ? marketPayload.items : [];
