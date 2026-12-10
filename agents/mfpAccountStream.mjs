@@ -90,16 +90,16 @@ export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange 
     if (state.streamId && state.lastSeqAt) {
       params.set('resume', state.streamId);
       params.set('last_seq', String(state.lastSeq));
-      params.set('since', String(now()));
+      params.set('since', String(Date.parse(state.lastSeqAt)));
     }
     const url = params.size ? base + '?' + params.toString() : base;
-    state.mode = 'connecting'; state.connected = false; state.stale = false; publish();
+    state.mode = 'connecting'; state.connected = false; state.stale = false; state.connectedAt = now(); publish();
     socket = new WebSocketImpl(url, { headers: { Authorization: `Bearer ${apiKey}` }, handshakeTimeout: 12000 });
     socket.on('open', () => {
       state.connected = true; state.lastError = null; backoff = 1000;
       clearInterval(staleTimer);
       staleTimer = setInterval(() => {
-        const last = state.lastFrameAt ? Date.parse(state.lastFrameAt) : now();
+        const last = state.lastFrameAt ? Date.parse(state.lastFrameAt) : state.connectedAt;
         if (now() - last > 45000) {
           state.stale = true; state.ready = false; state.mode = 'stale_reconnecting'; publish();
           try { socket.close(); } catch {}
