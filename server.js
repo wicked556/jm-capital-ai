@@ -494,7 +494,7 @@ const server = http.createServer((req, res) => {
         });
       } catch (error) {
         log("agency request failed: " + (error?.message || "unknown error"));
-        sendJson(res, 500, { status: "agency_error", message: "Agency analysis failed. Check server logs." });
+        sendJson(res, 500, { status: "agency_error", message: String(error?.message || "Agency analysis failed.").slice(0, 300) });
       } finally { agencyBusy = false; }
     });
   } else { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not found" })); }
