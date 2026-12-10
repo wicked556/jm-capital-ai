@@ -14,7 +14,7 @@ export function asRecords(payload) {
 // MFP fill history documents "time" (epoch milliseconds) and a unique fill "id".
 // Older records may expose settled_at instead. Parse either numeric epoch values
 // or ISO timestamps; fail closed when a fill has no usable timestamp.
-function fillTimeMs(fill) {
+export function fillTimeMs(fill) {
   const value = fill?.time ?? fill?.settled_at ?? fill?.timestamp;
   if (value == null) return null;
   const numeric = Number(value);
