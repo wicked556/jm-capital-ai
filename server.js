@@ -12,7 +12,7 @@ import { isConfigured, usage, requiredApiKeyName, configuredProvider } from "./a
 import { createAccountStream } from "./agents/mfpAccountStream.mjs";
 import { createDurableStore } from "./agents/durableStore.mjs";
 import pg from "pg";
-import { summarizeReconciliation, todayOpeningTradeKeys } from "./agents/accountReconcile.mjs";
+import { summarizeReconciliation, todayOpeningTradeKeys, fillTimeMs } from "./agents/accountReconcile.mjs";
 import { resolveAccountId, configuredAccountId } from "./agents/accountSelection.mjs";
 import { createLiveExecution } from "./agents/mfpLiveExecution.mjs";
 
@@ -205,8 +205,9 @@ async function reconcileLiveAccount(accountId) {
     cursor = page?.next_cursor || pageData?.next_cursor || null;
     if (!hasMore) { fillsComplete = true; break; }
     if (!cursor || pages >= 20) break;
-    const oldest = rows.length ? Math.min(...rows.map((x) => { const n = Number(x.settled_at); return n < 1e12 ? n * 1000 : n; })) : Infinity;
-    if (oldest < startOfUtcDay) { fillsComplete = true; break; }
+    // Do not infer completion from settled_at alone: documented MFP fills use
+    // time, and pagination is only complete when the provider says has_more=false.
+    // Keep walking cursors; the 20-page safety cap fails closed if history is larger.
   } while (true);
 
   const startingBalance = Number(account?.starting_balance);
