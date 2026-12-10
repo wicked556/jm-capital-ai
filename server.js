@@ -9,11 +9,13 @@ import { timingSafeEqual } from "node:crypto";
 import WebSocket, { WebSocketServer } from "ws";
 import { runAgency } from "./agents/agency.mjs";
 import { isConfigured, usage } from "./agents/llm.mjs";
+import { createAccountStream } from "./agents/mfpAccountStream.mjs";
 
 const PORT = Number(process.env.PORT) || 8080;
 const SYMBOL = process.env.MFP_SYMBOL;      // provider "coin", e.g. XAUUSDT
 const PROVIDER = process.env.MFP_PROVIDER;  // e.g. binance
 const API_KEY = process.env.FP_API_KEY;
+const accountStream = createAccountStream({ apiKey: API_KEY });
 const DASHBOARD_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.html");
 const UPSTREAM = process.env.MFP_STREAM_URL || "wss://api-stream.myfundedperpetuals.com/v1/market-data";
 const INTERVALS = ["1m", "5m", "15m", "30m", "1h"];
@@ -199,7 +201,9 @@ const server = http.createServer((req, res) => {
       aiConfigured: isConfigured(),
       adminKeyConfigured: Boolean(process.env.ADMIN_KEY),
       accountApiConfigured: Boolean(API_KEY),
-      accountSyncMode: "read_only",
+      accountSyncMode: accountStream.state.ready ? "streaming_read_only" : "not_ready",
+      accountStreamConnected: accountStream.state.connected,
+      accountStreamSnapshotReady: accountStream.state.ready,
       paperRiskGate: true,
       liveOrderExecution: false,
       durableTradeLedger: false,
@@ -208,6 +212,7 @@ const server = http.createServer((req, res) => {
     const blockers = [];
     if (!checks.marketFeedLive) blockers.push("A fresh verified market feed is required.");
     if (!checks.aiConfigured) blockers.push("ANTHROPIC_API_KEY is not configured.");
+    if (!accountStream.state.ready) blockers.push("MyFundedPerps account stream has not completed an authoritative snapshot.");
     blockers.push("MyFundedPerps integration is read-only; order placement is not implemented.");
     blockers.push("Broker contract sizing and order semantics have not been verified.");
     blockers.push("Durable position/order state and restart reconciliation are not implemented.");
@@ -222,6 +227,16 @@ const server = http.createServer((req, res) => {
         profitRequiredForRaisedRisk: 100, raisedRiskRequiresHumanApproval: true,
         dailyLossStop: 75, maxTradesPerDay: 2, maxOpenPositions: 2, minimumRewardRisk: 1.5 }
     });
+  } else if (route === "/api/myfundedperps/stream" && req.method === "GET") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
+    const st = accountStream.state;
+    sendJson(res, 200, { status: st.ready ? "snapshot_ready" : st.mode, connected: st.connected, ready: st.ready,
+      environment: st.environment, streamId: st.streamId, lastSeq: st.lastSeq, lastFrameAt: st.lastFrameAt,
+      lastEventAt: st.lastEventAt, lastError: st.lastError, snapshots: st.snapshots, events: st.events,
+      reconnects: st.reconnects, accounts: Object.keys(st.accounts).length,
+      openOrders: Object.values(st.orders).reduce((n, x) => n + Object.keys(x).length, 0),
+      openPositions: Object.values(st.positions).reduce((n, x) => n + Object.keys(x).length, 0),
+      accessMode: "read_only_observer" });
   } else if (route === "/api/myfundedperps/accounts" && req.method === "GET") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
     mfpGet("/v1/accounts").then((data) => {
