@@ -109,7 +109,7 @@ export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange 
       }, 5000);
       publish();
     });
-    socket.on('message', raw => {
+    socket.on('message', async raw => {
       let frame;
       try { frame = JSON.parse(raw.toString()); }
       catch { state.lastError = 'invalid_json_frame'; publish(); return; }
