@@ -12,6 +12,7 @@ import { isConfigured, usage } from "./agents/llm.mjs";
 import { createAccountStream } from "./agents/mfpAccountStream.mjs";
 import { createDurableStore } from "./agents/durableStore.mjs";
 import pg from "pg";
+import { summarizeReconciliation } from "./agents/accountReconcile.mjs";
 
 const PORT = Number(process.env.PORT) || 8080;
 const SYMBOL = process.env.MFP_SYMBOL;      // provider "coin", e.g. XAUUSDT
@@ -211,7 +212,8 @@ const server = http.createServer((req, res) => {
       liveOrderExecution: false,
       durableStateStoreConfigured: durableStore.status.configured,
       durableStateStoreReady: durableStore.status.ready && accountStream.state.durableReady,
-      durableTradeLedger: durableStore.status.ready && accountStream.state.durableReady,
+      durableTradeLedger: false,
+      tradeJournalWrites: false,
       brokerContractSizingVerified: false
     };
     const blockers = [];
@@ -222,7 +224,8 @@ const server = http.createServer((req, res) => {
     blockers.push("Broker contract sizing and order semantics have not been verified.");
     if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
     else if (!durableStore.status.ready || !accountStream.state.durableReady) blockers.push("PostgreSQL durable state store is not initialized and writing successfully.");
-    blockers.push("A full broker REST reconciliation after reconnect and a durable trade execution ledger are still required.");
+    blockers.push("REST account reconciliation has not been verified against a connected challenge account.");
+    blockers.push("The durable trade journal schema exists, but trade lifecycle writes are not implemented.");
     sendJson(res, 200, {
       service: "JM CAPITAL AI",
       mode: "paper_read_only",
@@ -233,6 +236,34 @@ const server = http.createServer((req, res) => {
       riskLimits: { accountReference: 10000, maxLoss: 300, baseRisk: 25, raisedRisk: 50,
         profitRequiredForRaisedRisk: 100, raisedRiskRequiresHumanApproval: true,
         dailyLossStop: 75, maxTradesPerDay: 2, maxOpenPositions: 2, minimumRewardRisk: 1.5 }
+    });
+  } else if (route === "/api/myfundedperps/reconcile" && req.method === "POST") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
+    const accountId = safeAccountId(req, res); if (!accountId) return;
+    Promise.all([
+      mfpGet("/v1/accounts/" + encodeURIComponent(accountId)),
+      mfpGet("/v1/positions?account_id=" + encodeURIComponent(accountId)),
+      mfpGet("/v1/orders?account_id=" + encodeURIComponent(accountId) + "&status=working"),
+      mfpGet("/v1/fills?account_id=" + encodeURIComponent(accountId))
+    ]).then(async ([account, positions, orders, fills]) => {
+      const summary = summarizeReconciliation({ account, positions, orders, fills });
+      accountStream.state.lastRestReconciliation = summary;
+      try {
+        if (!durableStore.status.ready) throw new Error("Durable store is not ready");
+        await durableStore.persistFrame({
+          type: "rest_reconciliation", account_id: accountId,
+          snapshot: { account, positions, orders, fills }, reconciled_at: summary.reconciledAt
+        }, accountStream.state);
+      } catch (error) {
+        log("REST reconciliation persistence failed: " + (error?.message || "unknown error"));
+        sendJson(res, 503, { status: "reconciliation_not_durable", summary, message: "REST data was fetched but could not be safely committed to PostgreSQL." });
+        return;
+      }
+      sendJson(res, 200, { status: summary.verified ? "reconciled" : "incomplete_account_snapshot",
+        accessMode: "read_only", summary, liveOrderExecution: false });
+    }).catch(error => {
+      log("MyFundedPerps REST reconciliation failed: " + (error?.message || "unknown error"));
+      sendJson(res, error.status || 502, { status: "reconciliation_error", message: error?.message || "MyFundedPerps reconciliation failed." });
     });
   } else if (route === "/api/myfundedperps/stream" && req.method === "GET") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
