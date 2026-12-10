@@ -27,6 +27,10 @@ The returned position size is illustrative units only, not a broker lot size. Co
 - GET /api/readiness: explicit capability and blocker report.
 - GET /api/myfundedperps/accounts: authenticated account list (read-only).
 - GET /api/myfundedperps/account?account_id=...: authenticated account snapshot (read-only).
+- GET /api/myfundedperps/policy?account_id=...: effective account trading policy (read-only).
+- GET /api/myfundedperps/positions?account_id=...: open positions (read-only).
+- GET /api/myfundedperps/orders?account_id=...: recent orders (read-only).
+- GET /api/myfundedperps/fills?account_id=...: recent fills (read-only).
 - POST /api/agency: authenticated AI analysis; never places orders.
 
 Authenticated routes use the x-admin-key header. Keep all keys in Railway variables only. Never commit secrets or expose them to browser code or AI prompts.
@@ -39,7 +43,7 @@ Run npm test for deterministic risk-gate and indicator tests. Run npm start to s
 
 1. Confirm the official MyFundedPerps order API and account permissions for the exact account/product.
 2. Verify symbol mapping, contract multiplier, tick size/value, quantity precision, leverage/margin and reduce-only/close semantics.
-3. Reconcile authoritative equity, balance, realized/unrealized P/L, open orders and positions.
+3. Use the read-only account, policy, positions, orders and fills endpoints to reconcile authoritative equity, balance, realized/unrealized P/L, open orders and positions.
 4. Add durable storage and restart/reconnect recovery; ephemeral Railway storage is not a permanent trade ledger.
 5. Add idempotent order handling, status reconciliation, partial-fill handling, cancel/replace, and emergency kill switch.
 6. Backtest and paper-forward-test with realistic fees, spread, slippage, latency and outages.
