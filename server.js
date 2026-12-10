@@ -236,8 +236,8 @@ const server = http.createServer((req, res) => {
     if (!checks.marketFeedLive) blockers.push("A fresh verified market feed is required.");
     if (!checks.aiConfigured) blockers.push("ANTHROPIC_API_KEY is not configured.");
     if (!accountStream.state.ready) blockers.push("MyFundedPerps account stream has not completed an authoritative snapshot.");
-    if (!checks.thirdPartyAutomationApproved) blockers.push("Written MyFundedPerps Approved API Partner authorization for third-party automation has not been confirmed; live automation is prohibited until approved.");
-    blockers.push("MyFundedPerps integration is read-only; order placement is not implemented.");
+    if (!checks.officialApiTradeScopeConfigured) blockers.push("Verify Live and Read And Trade API-key scope; set MFP_API_TRADE_SCOPE=true after confirming it in API Key Settings.");
+    blockers.push("The protected-order adapter is not yet connected to an authoritative agency execution route.");
     blockers.push("Live XAU market metadata and contract sizing must be fetched and validated at runtime before every order.");
     if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
     else if (!durableStore.status.ready || !accountStream.state.durableReady) blockers.push("PostgreSQL durable state store is not initialized and writing successfully.");
@@ -246,7 +246,8 @@ const server = http.createServer((req, res) => {
     blockers.push("Unattended strategy scheduling and full order/position lifecycle recovery are not enabled.");
     sendJson(res, 200, {
       service: "JM CAPITAL AI",
-      mode: "paper_read_only",\n      liveExecutionAdapter: { enabled: liveExecution.state.enabled, lastAttemptAt: liveExecution.state.lastAttemptAt, lastOrderId: liveExecution.state.lastOrderId, lastError: liveExecution.state.lastError },
+      mode: "paper_read_only",
+      liveExecutionAdapter: { enabled: liveExecution.state.enabled, lastAttemptAt: liveExecution.state.lastAttemptAt, lastOrderId: liveExecution.state.lastOrderId, lastError: liveExecution.state.lastError },
       trackedAccountId: TRACKED.id,
       accountSelectionError: Boolean(TRACKED.error),
       readyForMarketAnalysis: checks.marketFeedLive && checks.aiConfigured,
