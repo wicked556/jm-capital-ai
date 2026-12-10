@@ -392,6 +392,14 @@ const server = http.createServer((req, res) => {
       openOrders: Object.values(st.orders).reduce((n, x) => n + Object.keys(x).length, 0),
       openPositions: Object.values(st.positions).reduce((n, x) => n + Object.keys(x).length, 0),
       accessMode: "read_only_observer" });
+  } else if (route === "/api/myfundedperps/markets" && req.method === "GET") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
+    mfpGet("/v1/markets").then((data) => {
+      sendJson(res, 200, { status: "ok", provider: "MyFundedPerps", markets: data });
+    }).catch((error) => {
+      log("MyFundedPerps market catalog read failed: " + (error?.message || "unknown error"));
+      sendJson(res, error.status || 502, { status: "market_catalog_error", message: error?.message || "MyFundedPerps market catalog read failed." });
+    });
   } else if (route === "/api/myfundedperps/accounts" && req.method === "GET") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
     mfpGet("/v1/accounts").then((data) => {
