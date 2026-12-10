@@ -30,6 +30,20 @@ CREATE TABLE IF NOT EXISTS jm_trade_journal (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS jm_trade_journal_account_created_idx ON jm_trade_journal (account_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS jm_live_order_intents (
+  client_order_id TEXT PRIMARY KEY,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  account_id TEXT NOT NULL,
+  market_id TEXT NOT NULL,
+  request JSONB NOT NULL,
+  status TEXT NOT NULL DEFAULT 'intent_created',
+  broker_order_id TEXT,
+  broker_response JSONB,
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS jm_live_order_intents_account_created_idx ON jm_live_order_intents (account_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS jm_risk_decisions (
   decision_id TEXT PRIMARY KEY,
   account_id TEXT,
@@ -131,6 +145,37 @@ export function createDurableStore({ connectionString = process.env.DATABASE_URL
     );
   }
 
+  async function createIntent({ clientOrderId, idempotencyKey, accountId, marketId, request, createdAt }) {
+    if (!initialized) throw new Error('Durable store is not initialized');
+    if (!clientOrderId || !idempotencyKey || !accountId || !marketId || !request || !createdAt) throw new Error('Live order intent fields are incomplete');
+    const result = await pool.query(
+      `INSERT INTO jm_live_order_intents (client_order_id, idempotency_key, account_id, market_id, request, created_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6)
+       ON CONFLICT DO NOTHING RETURNING client_order_id`,
+      [clientOrderId, idempotencyKey, accountId, marketId, JSON.stringify(request), createdAt]
+    );
+    return result.rowCount === 1;
+  }
+
+  async function markSubmitted(clientOrderId, { orderId, status, response }) {
+    if (!initialized) throw new Error('Durable store is not initialized');
+    const result = await pool.query(
+      `UPDATE jm_live_order_intents SET status=$2, broker_order_id=$3, broker_response=$4::jsonb,
+       updated_at=NOW() WHERE client_order_id=$1`,
+      [clientOrderId, String(status), orderId, JSON.stringify(response ?? {})]
+    );
+    if (result.rowCount !== 1) throw new Error('Live order intent could not be updated after broker response');
+  }
+
+  async function markUncertain(clientOrderId, { error }) {
+    if (!initialized) throw new Error('Durable store is not initialized');
+    await pool.query(
+      `UPDATE jm_live_order_intents SET status='submission_uncertain', last_error=$2, updated_at=NOW()
+       WHERE client_order_id=$1`,
+      [clientOrderId, String(error || 'unknown').slice(0, 1000)]
+    );
+  }
+
   async function close() {
     if (pool) await pool.end();
     initialized = false;
@@ -138,6 +183,6 @@ export function createDurableStore({ connectionString = process.env.DATABASE_URL
 
   return {
     get status() { return { configured: Boolean(pool), ready: initialized, lastError }; },
-    initialize, load, persistFrame, recordRiskDecision, upsertTradeJournal, close
+    initialize, load, persistFrame, recordRiskDecision, upsertTradeJournal, createIntent, markSubmitted, markUncertain, close
   };
 }
