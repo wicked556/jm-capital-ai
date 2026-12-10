@@ -76,6 +76,25 @@ function sendJson(res, code, data) {
   res.end(JSON.stringify(data));
 }
 
+
+async function mfpGet(pathname) {
+  if (!API_KEY) throw new Error("FP_API_KEY is not configured");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const response = await fetch("https://developers.myfundedperpetuals.com" + pathname, {
+      method: "GET", signal: ctrl.signal,
+      headers: { Authorization: `Bearer ${API_KEY}`, Accept: "application/json" }
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(`MyFundedPerps API returned HTTP ${response.status}`);
+      error.status = response.status; throw error;
+    }
+    return body;
+  } finally { clearTimeout(timer); }
+}
+
 function onTick(e) {
   const price = num(e.price);
   if (!price || (e.symbol && e.symbol !== SYMBOL)) { S.tickRejects++; return; }
@@ -160,6 +179,27 @@ const server = http.createServer((req, res) => {
       service: "JM CAPITAL AI", ...statusObj(), price: S.price, framesIn: S.framesIn, ticksIn: S.ticksIn,
       agency: { configured: isConfigured(), busy: agencyBusy, lastRunAt: lastAgencyAt, usage: usage(),
         executionMode: "paper_analysis_only", orderExecutionEnabled: false }
+    });
+
+  } else if (route === "/api/myfundedperps/accounts" && req.method === "GET") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
+    mfpGet("/v1/accounts").then((data) => {
+      sendJson(res, 200, { status: "ok", provider: "MyFundedPerps", accessMode: "read_only_integration", accounts: data });
+    }).catch((error) => {
+      log("MyFundedPerps account read failed: " + (error?.message || "unknown error"));
+      sendJson(res, error.status || 502, { status: "account_sync_error", message: error?.message || "MyFundedPerps account read failed." });
+    });
+  } else if (route === "/api/myfundedperps/account" && req.method === "GET") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
+    const accountId = String(new URL(req.url, "http://localhost").searchParams.get("account_id") || "").trim();
+    if (!accountId || accountId.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(accountId)) {
+      sendJson(res, 400, { status: "account_id_required", message: "Choose an account from the account list first." }); return;
+    }
+    mfpGet("/v1/accounts/" + encodeURIComponent(accountId)).then((data) => {
+      sendJson(res, 200, { status: "ok", provider: "MyFundedPerps", account: data });
+    }).catch((error) => {
+      log("MyFundedPerps account snapshot failed: " + (error?.message || "unknown error"));
+      sendJson(res, error.status || 502, { status: "account_sync_error", message: error?.message || "MyFundedPerps account read failed." });
     });
   } else if (route === "/api/agency" && req.method === "POST") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
