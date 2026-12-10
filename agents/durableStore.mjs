@@ -54,7 +54,7 @@ export function createDurableStore({ connectionString = process.env.DATABASE_URL
     const Pool = PoolImpl;
     if (!Pool) throw new Error('PostgreSQL Pool implementation is required when DATABASE_URL is configured');
     pool = new Pool({ connectionString, max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000,
-      ssl: process.env.PGSSLMODE === 'disable' ? false : { rejectUnauthorized: false } });
+      });
   }
 
   async function initialize() {
