@@ -521,7 +521,7 @@ const server = http.createServer((req, res) => {
       .catch(error => sendJson(res, error.status || 502, { status: "account_sync_error", message: error.message }));
   } else if (route === "/api/agency" && req.method === "POST") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
-    if (!isConfigured()) { sendJson(res, 503, { status: "not_configured", needs: requiredApiKeyName(), provider: configuredProvider() || process.env.AI_PROVIDER || "openai" }); return; }
+    // Agency analysis now uses deterministic closed-candle rules; no paid LLM key is required.
     if (SYMBOL !== "XAUUSDT") { sendJson(res, 409, { status: "wrong_symbol", expected: "XAUUSDT", configured: SYMBOL || null, message: "The current agent strategy is configured for XAUUSDT gold only." }); return; }
     if (feedState() !== "live") { sendJson(res, 503, { status: "feed_not_live", feed: feedState(), message: "AI analysis requires a fresh verified market tick." }); return; }
     if (agencyBusy) { sendJson(res, 429, { status: "busy", message: "The agency is already analyzing a request." }); return; }
