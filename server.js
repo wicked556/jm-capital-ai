@@ -172,9 +172,10 @@ async function reconcileLiveAccount(accountId) {
   const maxDrawdownLimit = startingBalance * maxPct;
   const dailyRoom = Number(risk?.daily_loss_room);
   const drawdownRoom = Number(risk?.max_drawdown_room);
-  const marksVerified = risk?.marks_complete === true && Number.isFinite(Number(risk?.equity));
+  const marksVerified = risk?.marks_complete === true && Number.isFinite(Number(risk?.equity)) && Number(risk?.equity) > 0;
   const rulesVerified = Number.isFinite(startingBalance) && startingBalance > 0 &&
     Number.isFinite(dailyLimit) && dailyLimit > 0 && Number.isFinite(maxDrawdownLimit) && maxDrawdownLimit > 0 &&
+    risk?.daily_loss_room != null && risk?.max_drawdown_room != null &&
     Number.isFinite(dailyRoom) && Number.isFinite(drawdownRoom);
   const verified = Boolean(account?.id === accountId && account?.status === "active" && marksVerified);
   const positionsVerified = verified && isRecordCollection(positionsPayload);
