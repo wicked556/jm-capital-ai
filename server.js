@@ -25,7 +25,7 @@ const PROVIDER = process.env.MFP_PROVIDER;  // e.g. binance
 const API_KEY = process.env.FP_API_KEY;
 const durableStore = createDurableStore({ PoolImpl: pg.Pool });
 const accountStream = createAccountStream({ apiKey: API_KEY, store: durableStore });
-const liveExecution = createLiveExecution({ ledger: durableStore });
+const liveExecution = createLiveExecution({ ledger: durableStore, reconcile: reconcileLiveAccount });
 const DASHBOARD_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.html");
 const UPSTREAM = process.env.MFP_STREAM_URL || "wss://api-stream.myfundedperpetuals.com/v1/market-data";
 const INTERVALS = ["1m", "5m", "15m", "30m", "1h"];
@@ -105,6 +105,88 @@ async function mfpGet(pathname) {
     }
     return body;
   } finally { clearTimeout(timer); }
+}
+
+
+function apiData(payload) { return payload && typeof payload === "object" && "data" in payload ? payload.data : payload; }
+function apiRecords(payload) {
+  const value = apiData(payload);
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.items)) return value.items;
+  if (Array.isArray(value?.results)) return value.results;
+  return [];
+}
+
+// Fresh MFP snapshots are the source of truth for the live risk gate.
+// Missing marks, rule percentages, pagination, or fill timestamps fail closed.
+async function reconcileLiveAccount(accountId) {
+  const [accountPayload, positionsPayload, ordersPayload] = await Promise.all([
+    mfpGet("/v1/accounts/" + encodeURIComponent(accountId)),
+    mfpGet("/v1/positions?account_id=" + encodeURIComponent(accountId)),
+    mfpGet("/v1/orders?account_id=" + encodeURIComponent(accountId) + "&status=working")
+  ]);
+  const account = apiData(accountPayload);
+  const risk = account?.risk;
+  const positions = apiRecords(positionsPayload);
+  const workingOrders = apiRecords(ordersPayload);
+  const startOfUtcDay = Math.floor(Date.now() / 86400000) * 86400000;
+  const todayOpeningOrderIds = new Set();
+  let cursor = null;
+  let pages = 0;
+  let fillsComplete = false;
+
+  do {
+    const query = new URLSearchParams({ account_id: accountId, limit: "100" });
+    if (cursor) query.set("cursor", cursor);
+    const page = await mfpGet("/v1/fills?" + query.toString());
+    const rows = apiRecords(page);
+    for (const fill of rows) {
+      const settledAt = Number(fill.settled_at);
+      if (!Number.isFinite(settledAt)) throw new Error("MFP fill history omitted settled_at; daily trade count cannot be verified.");
+      if (settledAt >= startOfUtcDay && fill.reduce_only !== true) {
+        if (!fill.client_order_id) throw new Error("MFP fill history omitted client_order_id; duplicate/partial fill trade count cannot be verified.");
+        todayOpeningOrderIds.add(String(fill.client_order_id));
+      }
+    }
+    pages++;
+    const pageData = apiData(page);
+    const hasMore = page?.has_more === true || pageData?.has_more === true;
+    cursor = page?.next_cursor || pageData?.next_cursor || null;
+    if (!hasMore) { fillsComplete = true; break; }
+    if (!cursor || pages >= 20) break;
+    const oldest = rows.length ? Math.min(...rows.map((x) => Number(x.settled_at))) : Infinity;
+    if (oldest < startOfUtcDay) { fillsComplete = true; break; }
+  } while (true);
+
+  const startingBalance = Number(account?.starting_balance);
+  const dailyPctRaw = Number(risk?.requirements?.daily_loss_pct);
+  const maxPctRaw = Number(risk?.requirements?.max_drawdown_pct);
+  const dailyPct = dailyPctRaw > 1 ? dailyPctRaw / 100 : dailyPctRaw;
+  const maxPct = maxPctRaw > 1 ? maxPctRaw / 100 : maxPctRaw;
+  const dailyLimit = startingBalance * dailyPct;
+  const maxDrawdownLimit = startingBalance * maxPct;
+  const dailyRoom = Number(risk?.daily_loss_room);
+  const drawdownRoom = Number(risk?.max_drawdown_room);
+  const marksVerified = risk?.marks_complete === true && Number.isFinite(Number(risk?.equity));
+  const rulesVerified = Number.isFinite(startingBalance) && startingBalance > 0 &&
+    Number.isFinite(dailyLimit) && dailyLimit > 0 && Number.isFinite(maxDrawdownLimit) && maxDrawdownLimit > 0 &&
+    Number.isFinite(dailyRoom) && Number.isFinite(drawdownRoom);
+  const verified = Boolean(account?.id === accountId && account?.status === "active" && marksVerified);
+  const riskVerified = verified && rulesVerified && fillsComplete;
+  const dailyLoss = riskVerified ? Math.max(0, dailyLimit - dailyRoom) : null;
+  const totalLoss = riskVerified ? Math.max(0, maxDrawdownLimit - drawdownRoom) : null;
+  const openPositions = positions.filter((p) => Number(p.size ?? p.position_size ?? 0) !== 0).length;
+  const openOrders = workingOrders.filter((o) => !["filled", "canceled", "rejected", "expired"].includes(String(o.status || "").toLowerCase())).length;
+
+  return {
+    verified, riskVerified, positionsVerified: verified, workingOrdersVerified: verified && Array.isArray(workingOrders),
+    accountId, dailyLoss, totalLoss, openPositions, openOrders, tradesToday: todayOpeningOrderIds.size,
+    equity: Number(risk?.equity), availableBalance: Number(risk?.available_balance),
+    riskState: riskVerified ? {
+      totalLoss, dailyLoss, openPositions, tradesToday: todayOpeningOrderIds.size,
+      realizedProfit: 0, approvedRiskTier: 25
+    } : null
+  };
 }
 
 function safeAccountId(req, res) {
