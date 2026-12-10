@@ -536,7 +536,10 @@ const server = http.createServer((req, res) => {
         let body = {};
         try { body = raw ? JSON.parse(raw) : {}; } catch { sendJson(res, 400, { status: "invalid_json" }); return; }
         const command = String(body.command || "CEO, analyze XAUUSDT using the latest closed candles.").trim().slice(0, 1200);
+        const requestedSide = body.side === "buy" ? "long" : body.side === "sell" ? "short" : null;
         const liveRequested = body.executionMode === "live";
+        if (body.side != null && !requestedSide) { sendJson(res, 400, { status: "invalid_side", message: "Side must be buy or sell." }); return; }
+        if (requestedSide && !liveRequested) { /* side-filtered analysis is also supported in paper mode */ }
         let liveSnapshot = null;
         const liveAccountId = process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id || "";
         if (liveRequested) {
@@ -555,7 +558,8 @@ const server = http.createServer((req, res) => {
         if (!current || !Number.isFinite(current.price)) { sendJson(res, 503, { status: "no_live_price" }); return; }
         const result = await runAgency({
           candles, price: current.price, state: PAPER_RISK_STATE, command,
-          ...(liveRequested ? { riskState: liveSnapshot.riskState, liveExecutionRequested: true } : {})
+          ...(liveRequested ? { riskState: liveSnapshot.riskState, liveExecutionRequested: true } : {}),
+          ...(requestedSide ? { preferredSide: requestedSide } : {})
         });
         let liveExecutionResult = null;
         if (liveRequested) {
