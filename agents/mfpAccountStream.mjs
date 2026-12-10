@@ -13,10 +13,14 @@ export function applyAccountFrame(state, frame, now = isoNow()) {
   }
   state.lastFrameAt = now;
   if (frame.type === 'hello') {
+    const previousStreamId = state.streamId;
     state.streamId = frame.stream_id || state.streamId;
-    state.resumed = frame.resumed === true;
+    state.resumed = frame.resumed === true && (!previousStreamId || previousStreamId === state.streamId);
     if (state.resumed) state.ready = state.snapshotComplete && Object.keys(state.accounts).length > 0;
-    else { state.ready = false; state.snapshotComplete = false; }
+    else {
+      state.ready = false; state.snapshotComplete = false; state.lastSeq = 0; state.lastSeqAt = null;
+      state.accounts = {}; state.orders = {}; state.positions = {};
+    }
     state.mode = 'streaming';
   } else if (frame.type === 'snapshot') {
     const id = frame.account_id || frame.account?.id;
@@ -113,6 +117,8 @@ export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange 
       let frame;
       try { frame = JSON.parse(raw.toString()); }
       catch { state.lastError = 'invalid_json_frame'; publish(); return; }
+      const frameStreamId = frame.stream_id || state.streamId;
+      if (Number.isInteger(frame.seq) && frameStreamId === state.streamId && frame.seq <= state.lastSeq) return;
       applyAccountFrame(state, frame, isoNow());
       if (store?.status?.configured) {
         try {
