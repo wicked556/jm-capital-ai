@@ -95,6 +95,15 @@ async function mfpGet(pathname) {
   } finally { clearTimeout(timer); }
 }
 
+function safeAccountId(req, res) {
+  const id = String(new URL(req.url, "http://localhost").searchParams.get("account_id") || "").trim();
+  if (!id || id.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+    sendJson(res, 400, { status: "account_id_required", message: "Choose a valid account_id from the account list." });
+    return null;
+  }
+  return id;
+}
+
 function onTick(e) {
   const price = num(e.price);
   if (!price || (e.symbol && e.symbol !== SYMBOL)) { S.tickRejects++; return; }
@@ -213,23 +222,6 @@ const server = http.createServer((req, res) => {
         profitRequiredForRaisedRisk: 100, raisedRiskRequiresHumanApproval: true,
         dailyLossStop: 75, maxTradesPerDay: 2, maxOpenPositions: 2, minimumRewardRisk: 1.5 }
     });
-  } else if (route === "/api/readiness" && req.method === "GET") {
-    const feed = feedState();
-    const checks = { backend: true, marketFeedConfigured: Boolean(SYMBOL && PROVIDER && API_KEY),
-      marketFeedLive: feed === "live", aiConfigured: isConfigured(), adminKeyConfigured: Boolean(process.env.ADMIN_KEY),
-      accountApiConfigured: Boolean(API_KEY), accountSyncMode: "read_only", paperRiskGate: true,
-      liveOrderExecution: false, durableTradeLedger: false, brokerContractSizingVerified: false };
-    const blockers = [];
-    if (feed !== "live") blockers.push("A fresh verified market feed is required.");
-    if (!checks.aiConfigured) blockers.push("ANTHROPIC_API_KEY is not configured.");
-    blockers.push("MyFundedPerps integration is read-only; order placement is not implemented.");
-    blockers.push("Broker contract sizing and order semantics have not been verified.");
-    blockers.push("Durable position/order state and restart reconciliation are not implemented.");
-    sendJson(res, 200, { service: "JM CAPITAL AI", mode: "paper_read_only",
-      readyForMarketAnalysis: checks.marketFeedLive && checks.aiConfigured, readyForLiveTrading: false,
-      checks, blockers, riskLimits: { accountReference: 10000, maxLoss: 300, baseRisk: 25, raisedRisk: 50,
-        profitRequiredForRaisedRisk: 100, raisedRiskRequiresHumanApproval: true, dailyLossStop: 75,
-        maxTradesPerDay: 2, maxOpenPositions: 2, minimumRewardRisk: 1.5 } });
   } else if (route === "/api/myfundedperps/accounts" && req.method === "GET") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
     mfpGet("/v1/accounts").then((data) => {
@@ -250,6 +242,30 @@ const server = http.createServer((req, res) => {
       log("MyFundedPerps account snapshot failed: " + (error?.message || "unknown error"));
       sendJson(res, error.status || 502, { status: "account_sync_error", message: error?.message || "MyFundedPerps account read failed." });
     });
+  } else if (route === "/api/myfundedperps/positions" && req.method === "GET") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
+    const accountId = safeAccountId(req, res); if (!accountId) return;
+    mfpGet("/v1/positions?account_id=" + encodeURIComponent(accountId)).then(data =>
+      sendJson(res, 200, { status: "ok", accessMode: "read_only", positions: data }))
+      .catch(error => sendJson(res, error.status || 502, { status: "account_sync_error", message: error.message }));
+  } else if (route === "/api/myfundedperps/orders" && req.method === "GET") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
+    const accountId = safeAccountId(req, res); if (!accountId) return;
+    mfpGet("/v1/orders?account_id=" + encodeURIComponent(accountId)).then(data =>
+      sendJson(res, 200, { status: "ok", accessMode: "read_only", orders: data }))
+      .catch(error => sendJson(res, error.status || 502, { status: "account_sync_error", message: error.message }));
+  } else if (route === "/api/myfundedperps/fills" && req.method === "GET") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
+    const accountId = safeAccountId(req, res); if (!accountId) return;
+    mfpGet("/v1/fills?account_id=" + encodeURIComponent(accountId)).then(data =>
+      sendJson(res, 200, { status: "ok", accessMode: "read_only", fills: data }))
+      .catch(error => sendJson(res, error.status || 502, { status: "account_sync_error", message: error.message }));
+  } else if (route === "/api/myfundedperps/policy" && req.method === "GET") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized" }); return; }
+    const accountId = safeAccountId(req, res); if (!accountId) return;
+    mfpGet("/v1/accounts/" + encodeURIComponent(accountId) + "/trading-policy").then(data =>
+      sendJson(res, 200, { status: "ok", accessMode: "read_only", policy: data }))
+      .catch(error => sendJson(res, error.status || 502, { status: "account_sync_error", message: error.message }));
   } else if (route === "/api/agency" && req.method === "POST") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
     if (!isConfigured()) { sendJson(res, 503, { status: "not_configured", needs: "ANTHROPIC_API_KEY" }); return; }
