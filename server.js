@@ -197,8 +197,12 @@ async function reconcileLiveAccount(accountId) {
       if (!Number.isFinite(rawSettledAt)) throw new Error("MFP fill history omitted settled_at; daily trade count cannot be verified.");
       const settledAt = rawSettledAt < 1e12 ? rawSettledAt * 1000 : rawSettledAt;
       if (settledAt >= startOfUtcDay && fill.reduce_only !== true) {
-        if (!fill.client_order_id) throw new Error("MFP fill history omitted client_order_id; duplicate/partial fill trade count cannot be verified.");
-        todayOpeningOrderIds.add(String(fill.client_order_id));
+        // MFP may omit the optional caller-supplied client_order_id for terminal fills.
+        // order_id is the provider's stable execution parent and groups partial fills
+        // from the same order, so use it as the fallback deduplication key.
+        const tradeKey = fill.client_order_id || fill.order_id;
+        if (!tradeKey) throw new Error("MFP fill history omitted both client_order_id and order_id; duplicate/partial fill trade count cannot be verified.");
+        todayOpeningOrderIds.add(String(tradeKey));
       }
     }
     pages++;
