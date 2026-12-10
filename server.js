@@ -14,6 +14,7 @@ import { createDurableStore } from "./agents/durableStore.mjs";
 import pg from "pg";
 import { summarizeReconciliation } from "./agents/accountReconcile.mjs";
 import { resolveAccountId, configuredAccountId } from "./agents/accountSelection.mjs";
+import { createLiveExecution } from "./agents/mfpLiveExecution.mjs";
 
 // Optional default MyFundedPerps account (id only, never a secret). ?account_id= still wins.
 const TRACKED = configuredAccountId(process.env.MFP_ACCOUNT_ID);
@@ -24,6 +25,7 @@ const PROVIDER = process.env.MFP_PROVIDER;  // e.g. binance
 const API_KEY = process.env.FP_API_KEY;
 const durableStore = createDurableStore({ PoolImpl: pg.Pool });
 const accountStream = createAccountStream({ apiKey: API_KEY, store: durableStore });
+const liveExecution = createLiveExecution({ ledger: durableStore });
 const DASHBOARD_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.html");
 const UPSTREAM = process.env.MFP_STREAM_URL || "wss://api-stream.myfundedperpetuals.com/v1/market-data";
 const INTERVALS = ["1m", "5m", "15m", "30m", "1h"];
@@ -218,7 +220,7 @@ const server = http.createServer((req, res) => {
       aiConfigured: isConfigured(),
       adminKeyConfigured: Boolean(process.env.ADMIN_KEY),
       accountApiConfigured: Boolean(API_KEY),
-      thirdPartyAutomationApproved: process.env.MFP_APPROVED_API_PARTNER === "true",
+      officialApiTradeScopeConfigured: Boolean(API_KEY && API_KEY.startsWith("fp_live_")) && process.env.MFP_API_TRADE_SCOPE === "true",
       accountSyncMode: accountStream.state.ready ? "streaming_read_only" : "not_ready",
       accountStreamConnected: accountStream.state.connected,
       accountStreamSnapshotReady: accountStream.state.ready,
@@ -226,7 +228,7 @@ const server = http.createServer((req, res) => {
       liveOrderExecution: false,
       durableStateStoreConfigured: durableStore.status.configured,
       durableStateStoreReady: durableStore.status.ready && accountStream.state.durableReady,
-      durableTradeLedger: false,
+      durableTradeLedger: durableStore.status.ready,
       tradeJournalWrites: false,
       brokerContractSizingVerified: false
     };
@@ -236,15 +238,15 @@ const server = http.createServer((req, res) => {
     if (!accountStream.state.ready) blockers.push("MyFundedPerps account stream has not completed an authoritative snapshot.");
     if (!checks.thirdPartyAutomationApproved) blockers.push("Written MyFundedPerps Approved API Partner authorization for third-party automation has not been confirmed; live automation is prohibited until approved.");
     blockers.push("MyFundedPerps integration is read-only; order placement is not implemented.");
-    blockers.push("Broker contract sizing and order semantics have not been verified.");
+    blockers.push("Live XAU market metadata and contract sizing must be fetched and validated at runtime before every order.");
     if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
     else if (!durableStore.status.ready || !accountStream.state.durableReady) blockers.push("PostgreSQL durable state store is not initialized and writing successfully.");
     blockers.push("REST account reconciliation has not been verified against a connected challenge account.");
     blockers.push("Paper execution state is currently process-memory only; persistent trade lifecycle recovery is not implemented.");
-    blockers.push("No verified unattended strategy scheduler or live execution path is enabled.");
+    blockers.push("Unattended strategy scheduling and full order/position lifecycle recovery are not enabled.");
     sendJson(res, 200, {
       service: "JM CAPITAL AI",
-      mode: "paper_read_only",
+      mode: "paper_read_only",\n      liveExecutionAdapter: { enabled: liveExecution.state.enabled, lastAttemptAt: liveExecution.state.lastAttemptAt, lastOrderId: liveExecution.state.lastOrderId, lastError: liveExecution.state.lastError },
       trackedAccountId: TRACKED.id,
       accountSelectionError: Boolean(TRACKED.error),
       readyForMarketAnalysis: checks.marketFeedLive && checks.aiConfigured,
