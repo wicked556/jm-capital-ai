@@ -205,6 +205,7 @@ const server = http.createServer((req, res) => {
       aiConfigured: isConfigured(),
       adminKeyConfigured: Boolean(process.env.ADMIN_KEY),
       accountApiConfigured: Boolean(API_KEY),
+      thirdPartyAutomationApproved: process.env.MFP_APPROVED_API_PARTNER === "true",
       accountSyncMode: accountStream.state.ready ? "streaming_read_only" : "not_ready",
       accountStreamConnected: accountStream.state.connected,
       accountStreamSnapshotReady: accountStream.state.ready,
@@ -220,6 +221,7 @@ const server = http.createServer((req, res) => {
     if (!checks.marketFeedLive) blockers.push("A fresh verified market feed is required.");
     if (!checks.aiConfigured) blockers.push("ANTHROPIC_API_KEY is not configured.");
     if (!accountStream.state.ready) blockers.push("MyFundedPerps account stream has not completed an authoritative snapshot.");
+    if (!checks.thirdPartyAutomationApproved) blockers.push("Written MyFundedPerps Approved API Partner authorization for third-party automation has not been confirmed; live automation is prohibited until approved.");
     blockers.push("MyFundedPerps integration is read-only; order placement is not implemented.");
     blockers.push("Broker contract sizing and order semantics have not been verified.");
     if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
