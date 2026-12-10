@@ -67,6 +67,66 @@ export async function runAgency(ctx) {
   }
 
   const usable = Object.fromEntries(TFS.filter((tf) => facts[tf].enough).map((tf) => [tf, facts[tf]]));
+  // Zero-cost deterministic mode: all decisions come from closed-candle facts and the hard-coded risk gate.
+  // No paid LLM call, no fabricated prices, and no order is submitted by this analysis path.
+  const h = usable['1h'], m = usable['30m'], f = usable['5m'];
+  const bullishBias = h.ema.alignment === 'bullish' && m.ema.alignment === 'bullish';
+  const bearishBias = h.ema.alignment === 'bearish' && m.ema.alignment === 'bearish';
+  const recentSweep = f.sweeps.at(-1);
+  const recentBreak = f.structure.recentEvents.at(-1);
+  const recentDisp = f.displacement.at(-1);
+  const activeFvg = f.fvg.at(-1);
+  const activeOb = f.orderBlocks.at(-1);
+  const currentSide = bullishBias ? 'long' : bearishBias ? 'short' : null;
+  const triggerSide = recentSweep?.dir === 'bull' || recentBreak?.dir === 'bull' || recentDisp?.dir === 'up' || activeFvg?.type === 'bull' || activeOb?.type === 'bull' ? 'long'
+    : recentSweep?.dir === 'bear' || recentBreak?.dir === 'bear' || recentDisp?.dir === 'down' || activeFvg?.type === 'bear' || activeOb?.type === 'bear' ? 'short' : null;
+  const side = currentSide && triggerSide === currentSide && (!ctx.preferredSide || ctx.preferredSide === currentSide) ? currentSide : null;
+  const confirmations = [
+    bullishBias || bearishBias ? '1h and 30m EMA alignment agree' : null,
+    recentSweep && ((side === 'long' && recentSweep.dir === 'bull') || (side === 'short' && recentSweep.dir === 'bear')) ? '5m liquidity sweep in trade direction' : null,
+    recentBreak && ((side === 'long' && recentBreak.dir === 'bull') || (side === 'short' && recentBreak.dir === 'bear')) ? '5m BOS/CHoCH confirms direction' : null,
+    recentDisp && ((side === 'long' && recentDisp.dir === 'up') || (side === 'short' && recentDisp.dir === 'down')) ? '5m displacement confirms direction' : null,
+    activeFvg && ((side === 'long' && activeFvg.type === 'bull') || (side === 'short' && activeFvg.type === 'bear')) ? 'unfilled 5m fair value gap supports direction' : null,
+    activeOb && ((side === 'long' && activeOb.type === 'bull') || (side === 'short' && activeOb.type === 'bear')) ? 'unmitigated 5m order block supports direction' : null
+  ].filter(Boolean);
+  const trigger = side === 'long' ? f.sweeps.some(x => x.dir === 'bull') || f.structure.recentEvents.some(x => x.dir === 'bull') || f.displacement.some(x => x.dir === 'up')
+    : side === 'short' ? f.sweeps.some(x => x.dir === 'bear') || f.structure.recentEvents.some(x => x.dir === 'bear') || f.displacement.some(x => x.dir === 'down') : false;
+  const entry = side ? price : null;
+  const stopAnchor = side === 'long'
+    ? Math.min(...[...f.swingLows.map(x => x.price), ...(activeOb?.type === 'bull' ? [activeOb.low] : []), price - f.atr].filter(Number.isFinite))
+    : side === 'short'
+      ? Math.max(...[...f.swingHighs.map(x => x.price), ...(activeOb?.type === 'bear' ? [activeOb.high] : []), price + f.atr].filter(Number.isFinite))
+      : null;
+  const stop = side && Number.isFinite(stopAnchor) ? (side === 'long' ? stopAnchor - 0.1 * f.atr : stopAnchor + 0.1 * f.atr) : null;
+  const tp = side && Number.isFinite(stop) ? (side === 'long' ? entry + 2 * (entry - stop) : entry - 2 * (stop - entry)) : null;
+  const proposalCandidate = side && trigger && confirmations.length >= 3 && Number.isFinite(stop) && Number.isFinite(tp)
+    ? { grade: 'A+', side, entry, stop, tp, confirmations, missing: [], reasoning: 'Deterministic multi-timeframe alignment with a closed-candle 5m trigger.' }
+    : { grade: 'rejected', side: null, entry: null, stop: null, tp: null, confirmations, missing: ['Require matching 1h/30m bias plus at least three aligned 5m confirmations including a trigger.'], reasoning: 'No sufficiently confirmed setup; wait.' };
+  const scanner = proposalCandidate;
+  const gate = scanner.grade === 'A+' ? checkSetup({ side: scanner.side, entry: scanner.entry, stop: scanner.stop, tp: scanner.tp }, activeRiskState)
+    : { approved: false, reason: 'no sufficiently confirmed deterministic setup', positionSize: 0, riskUsd: 0, rr: null };
+  const risk = { veto: false, concerns: [], explanation: 'Deterministic rules only; the hard risk gate has final authority.' };
+  const tradable = gate.approved && scanner.grade === 'A+';
+  const proposal = tradable ? { ...scanner, positionSize: gate.positionSize, riskUsd: gate.riskUsd, rr: gate.rr } : null;
+  if (proposal) proposal.clientOrderId = createHash('sha256').update([f.lastBarTime, m.lastBarTime, h.lastBarTime, proposal.side, proposal.entry, proposal.stop, proposal.tp].join('|')).digest('hex').slice(0, 32);
+  const outlookBias = bullishBias ? 'bullish' : bearishBias ? 'bearish' : 'neutral';
+  const decision = tradable ? 'propose_paper_trade' : 'wait';
+  const result = {
+    status: 'ok', livePrice: price, asOf: new Date().toISOString(), analysisMode: 'deterministic_no_paid_ai',
+    reports: {
+      market: { bias: outlookBias, timeframes: { '1h': h.ema.alignment, '30m': m.ema.alignment, '15m': usable['15m']?.ema.alignment || 'unavailable', '5m': f.ema.alignment }, evidence: confirmations },
+      liquidity: { recentSweeps: f.sweeps, bias: triggerSide || 'neutral' },
+      smc: { zones: [...f.fvg.map(x => ({type:'fvg',dir:x.type,low:x.low,high:x.high})), ...f.orderBlocks.map(x => ({type:'orderblock',dir:x.type,low:x.low,high:x.high}))], structure: f.structure },
+      scanner
+    },
+    riskGate: gate, riskManager: risk,
+    ceo: { answer: tradable ? 'A+ deterministic setup passed the hard risk gate.' : 'No trade: wait for stronger confirmation.', outlook: { bias: outlookBias, confidence: confirmations.length >= 4 ? 0.8 : confirmations.length >= 2 ? 0.6 : 0.4, summary: 'Rule-based closed-candle analysis; not an AI prediction.', evidence: confirmations, invalidation: 'A close through the proposed stop invalidates the setup.' }, setup: { status: tradable ? 'ready' : 'none', grade: scanner.grade, side: proposal?.side || null, entry: proposal?.entry || null, stop: proposal?.stop || null, tp: proposal?.tp || null, rr: gate.rr, whyTakeOrSkip: gate.reason }, decision },
+    decision, proposal, paperExecution: { accepted: false, reason: 'Analysis only; click-to-trade confirmation is required.' },
+    paperClosures, paperAccount: paperBroker.status(), executionMode: ctx.liveExecutionRequested ? 'live_candidate_pending_manual_order_confirmation' : 'analysis_only',
+    liveOrderExecution: false
+  };
+  await log({ command, ...result });
+  return result;
   const input = { symbol: 'XAUUSDT', livePrice: price, facts: usable };
   const barKey = `${facts['5m'].lastBarTime}:${facts['30m'].lastBarTime}:${facts['1h'].lastBarTime}:${price}`;
 
