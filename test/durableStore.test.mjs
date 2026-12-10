@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createDurableStore } from '../agents/durableStore.mjs';
+
+test('durable store remains explicitly unavailable without DATABASE_URL', async () => {
+  const store = createDurableStore({ connectionString: '' });
+  assert.deepEqual(store.status, { configured: false, ready: false, lastError: null });
+  assert.deepEqual(await store.initialize(), { configured: false, ready: false });
+  await assert.rejects(() => store.persistFrame({}, {}), /not initialized/);
+});
+
+test('durable store initializes schema and atomically records frames plus checkpoint', async () => {
+  const calls = [];
+  const client = {
+    async query(sql, params) { calls.push({ sql, params }); return { rows: [] }; },
+    release() { calls.push({ release: true }); }
+  };
+  const pool = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.startsWith('SELECT stream_id')) return { rows: [{ stream_id: 's1', last_seq: '7', last_seq_at: '2026-12-09T00:00:00.000Z', state: { accounts: { a1: {} } } }] };
+      return { rows: [] };
+    },
+    async connect() { return client; },
+    async end() {}
+  };
+  const store = createDurableStore({ connectionString: 'postgres://unit-test', PoolImpl: class { constructor() { return pool; } } });
+  assert.equal(store.status.configured, true);
+  await store.initialize();
+  assert.equal(store.status.ready, true);
+  const saved = await store.load();
+  assert.equal(saved.streamId, 's1');
+  assert.equal(saved.lastSeq, 7);
+  await store.persistFrame({ type: 'heartbeat', seq: 8, stream_id: 's1' }, { streamId: 's1', lastSeq: 8, accounts: {} });
+  const statements = calls.filter(x => x.sql).map(x => x.sql);
+  assert.ok(statements.some(x => x.includes('INSERT INTO jm_stream_events')));
+  assert.ok(statements.some(x => x.includes('INSERT INTO jm_stream_checkpoint')));
+  assert.ok(statements.includes('COMMIT'));
+  assert.ok(calls.some(x => x.release));
+  await store.close();
+});
