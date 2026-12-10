@@ -39,3 +39,19 @@ test('durable store initializes schema and atomically records frames plus checkp
   assert.ok(calls.some(x => x.release));
   await store.close();
 });
+
+test('durable store writes risk decisions and trade lifecycle records', async () => {
+  const calls = [];
+  const pool = {
+    async query(sql, params) { calls.push({ sql, params }); return { rows: [] }; },
+    async connect() { return { async query(sql, params) { calls.push({ sql, params }); return { rows: [] }; }, release() {} }; },
+    async end() {}
+  };
+  const store = createDurableStore({ connectionString: 'postgres://unit-test', PoolImpl: class { constructor() { return pool; } } });
+  await store.initialize();
+  await store.recordRiskDecision({ decisionId: 'risk-1', accountId: 'acct-1', allowed: false, reason: 'daily stop', payload: { riskUsd: 25 } });
+  await store.upsertTradeJournal({ tradeId: 'trade-1', accountId: 'acct-1', clientOrderId: 'jm-1', status: 'decision_approved', decision: { riskUsd: 25 } });
+  assert.ok(calls.some(x => x.sql.includes('INSERT INTO jm_risk_decisions')));
+  assert.ok(calls.some(x => x.sql.includes('INSERT INTO jm_trade_journal')));
+  await store.close();
+});
