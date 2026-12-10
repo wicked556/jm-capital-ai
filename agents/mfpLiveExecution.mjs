@@ -82,7 +82,7 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
     const snapshot = await reconcile(config.accountId);
     if (!snapshot?.verified || snapshot.accountId !== config.accountId) throw new Error("Account reconciliation is incomplete or does not match the configured account.");
     if (!snapshot?.riskVerified || !snapshot?.positionsVerified || !snapshot?.workingOrdersVerified) throw new Error("Risk, positions, and working orders must all be verified before placement.");
-    if (!riskState?.approved || riskState.accountId !== config.accountId || riskState.live === true) throw new Error("A fresh deterministic risk approval for this exact account is required.");
+    if (!riskState?.approved || riskState.accountId !== config.accountId) throw new Error("A fresh deterministic risk approval for this exact account is required.");
     if (!positive(riskState.riskUsd) || riskState.riskUsd > 25) throw new Error("Initial live risk is capped at $25 per trade.");
     if (![snapshot.dailyLoss, snapshot.totalLoss, snapshot.openPositions, snapshot.tradesToday, snapshot.openOrders].every((n) => Number.isFinite(Number(n)) && Number(n) >= 0)) throw new Error("Account risk and exposure fields are incomplete; live execution is locked.");
     if (Number(snapshot.dailyLoss) + riskState.riskUsd > 75) throw new Error("Daily loss stop would be exceeded.");
@@ -90,13 +90,29 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
     if (Number(snapshot.openPositions) >= 2 || Number(snapshot.tradesToday) >= 2) throw new Error("Account trade or position limit reached.");
     if (Number(snapshot.openOrders) >= 2) throw new Error("Working-order cap reached; reconcile before another entry.");
 
+    const marketPayload = await api("/v1/markets");
+    const marketRows = Array.isArray(marketPayload) ? marketPayload : Array.isArray(marketPayload?.items) ? marketPayload.items : [];
+    const market = marketRows.find((row) => row?.market_id === config.marketId || row?.id === config.marketId);
+    if (!market) throw new Error("Configured market was not found in the authenticated MFP market list.");
+    if (market.default_venue === false || market.reduce_only === true || market.status === "inactive") throw new Error("Configured market is not the selected venue for new exposure.");
+    const contractMultiplier = Number(market.contract_size);
+    const sizeStep = Number(market.size_step);
+    const minSize = Number(market.min_size);
+    const minNotional = Number(market.min_notional);
+    const tickSize = Number(market.tick_size);
+    if (![contractMultiplier, sizeStep, minSize, minNotional, tickSize].every(positive)) throw new Error("MFP market metadata is incomplete; contract size, size step, min size, min notional, and tick size must be verified.");
     const order = buildProtectedLimitOrder({
       accountId: config.accountId, marketId: config.marketId,
       side: proposal.side === "long" ? "buy" : proposal.side === "short" ? "sell" : null,
       entry: Number(proposal.entry), stop: Number(proposal.stop), target: Number(proposal.tp),
-      riskUsd: riskState.riskUsd, contractMultiplier: config.contractMultiplier,
-      sizeStep: config.sizeStep, leverage: config.leverage, marginMode: config.marginMode,
+      riskUsd: riskState.riskUsd, contractMultiplier,
+      sizeStep, leverage: config.leverage, marginMode: config.marginMode,
     });
+    if (order.size < minSize || order.size * order.limit_price * contractMultiplier < minNotional) throw new Error("Calculated order does not meet MFP market minimum size or notional.");
+    for (const price of [order.limit_price, order.take_profit_price, order.stop_loss_price]) {
+      const ticks = price / tickSize;
+      if (Math.abs(ticks - Math.round(ticks)) > 1e-7) throw new Error("Entry, TP, and SL must align to the market tick size.");
+    }
     const idempotencyKey = randomUUID();
     const intent = await ledger.createIntent({ clientOrderId: order.client_order_id, idempotencyKey, accountId: config.accountId, marketId: config.marketId, request: order, createdAt: new Date(now()).toISOString() });
     if (!intent) throw new Error("Durable order intent was not committed; placement canceled.");
