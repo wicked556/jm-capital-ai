@@ -181,6 +181,38 @@ const server = http.createServer((req, res) => {
         executionMode: "paper_analysis_only", orderExecutionEnabled: false }
     });
 
+  } else if (route === "/api/readiness" && req.method === "GET") {
+    const feed = feedState();
+    const checks = {
+      backend: true,
+      marketFeedConfigured: Boolean(SYMBOL && PROVIDER && API_KEY),
+      marketFeedLive: feed === "live",
+      aiConfigured: isConfigured(),
+      adminKeyConfigured: Boolean(process.env.ADMIN_KEY),
+      accountApiConfigured: Boolean(API_KEY),
+      accountSyncMode: "read_only",
+      paperRiskGate: true,
+      liveOrderExecution: false,
+      durableTradeLedger: false,
+      brokerContractSizingVerified: false
+    };
+    const blockers = [];
+    if (!checks.marketFeedLive) blockers.push("A fresh verified market feed is required.");
+    if (!checks.aiConfigured) blockers.push("ANTHROPIC_API_KEY is not configured.");
+    blockers.push("MyFundedPerps integration is read-only; order placement is not implemented.");
+    blockers.push("Broker contract sizing and order semantics have not been verified.");
+    blockers.push("Durable position/order state and restart reconciliation are not implemented.");
+    sendJson(res, 200, {
+      service: "JM CAPITAL AI",
+      mode: "paper_read_only",
+      readyForMarketAnalysis: checks.marketFeedLive && checks.aiConfigured,
+      readyForLiveTrading: false,
+      checks,
+      blockers,
+      riskLimits: { accountReference: 10000, maxLoss: 300, baseRisk: 25, raisedRisk: 50,
+        profitRequiredForRaisedRisk: 100, raisedRiskRequiresHumanApproval: true,
+        dailyLossStop: 75, maxTradesPerDay: 2, maxOpenPositions: 2, minimumRewardRisk: 1.5 }
+    });
   } else if (route === "/api/myfundedperps/accounts" && req.method === "GET") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
     mfpGet("/v1/accounts").then((data) => {
