@@ -116,6 +116,10 @@ function apiRecords(payload) {
   if (Array.isArray(value?.results)) return value.results;
   return [];
 }
+function isRecordCollection(payload) {
+  const value = apiData(payload);
+  return Array.isArray(value) || Array.isArray(value?.items) || Array.isArray(value?.results);
+}
 
 // Fresh MFP snapshots are the source of truth for the live risk gate.
 // Missing marks, rule percentages, pagination, or fill timestamps fail closed.
@@ -172,14 +176,16 @@ async function reconcileLiveAccount(accountId) {
     Number.isFinite(dailyLimit) && dailyLimit > 0 && Number.isFinite(maxDrawdownLimit) && maxDrawdownLimit > 0 &&
     Number.isFinite(dailyRoom) && Number.isFinite(drawdownRoom);
   const verified = Boolean(account?.id === accountId && account?.status === "active" && marksVerified);
-  const riskVerified = verified && rulesVerified && fillsComplete;
+  const positionsVerified = verified && isRecordCollection(positionsPayload);
+  const workingOrdersVerified = verified && isRecordCollection(ordersPayload);
+  const riskVerified = verified && positionsVerified && workingOrdersVerified && rulesVerified && fillsComplete;
   const dailyLoss = riskVerified ? Math.max(0, dailyLimit - dailyRoom) : null;
-  const totalLoss = riskVerified ? Math.max(0, maxDrawdownLimit - drawdownRoom) : null;
+  const totalLoss = riskVerified ? Math.max(0, startingBalance - Number(risk.equity), maxDrawdownLimit - drawdownRoom) : null;
   const openPositions = positions.filter((p) => Number(p.size ?? p.position_size ?? 0) !== 0).length;
   const openOrders = workingOrders.filter((o) => !["filled", "canceled", "rejected", "expired"].includes(String(o.status || "").toLowerCase())).length;
 
   return {
-    verified, riskVerified, positionsVerified: verified, workingOrdersVerified: verified && Array.isArray(workingOrders),
+    verified, riskVerified, positionsVerified, workingOrdersVerified,
     accountId, dailyLoss, totalLoss, openPositions, openOrders, tradesToday: todayOpeningOrderIds.size,
     equity: Number(risk?.equity), availableBalance: Number(risk?.available_balance),
     riskState: riskVerified ? {
