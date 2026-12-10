@@ -31,6 +31,7 @@ The returned position size is illustrative units only, not a broker lot size. Co
 - GET /api/myfundedperps/positions?account_id=...: open positions (read-only).
 - GET /api/myfundedperps/orders?account_id=...: recent orders (read-only).
 - GET /api/myfundedperps/fills?account_id=...: recent fills (read-only).
+- POST /api/myfundedperps/reconcile?account_id=...: authenticated REST snapshot of account, positions, working orders, and fills; commits the raw snapshot to PostgreSQL and reports mark completeness. It never enables trading.
 - POST /api/agency: authenticated AI analysis; never places orders.
 
 Authenticated routes use the x-admin-key header. Keep all keys in Railway variables only. Never commit secrets or expose them to browser code or AI prompts.
