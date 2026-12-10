@@ -24,7 +24,12 @@ const SYMBOL = process.env.MFP_SYMBOL;      // provider "coin", e.g. XAUUSDT
 const PROVIDER = process.env.MFP_PROVIDER;  // e.g. binance
 const API_KEY = process.env.FP_API_KEY;
 const durableStore = createDurableStore({ PoolImpl: pg.Pool });
-const accountStream = createAccountStream({ apiKey: API_KEY, store: durableStore });
+const accountStream = createAccountStream({ apiKey: API_KEY, store: durableStore, onChange: (st) => {
+  console.log(new Date().toISOString(), "MFP account stream",
+    JSON.stringify({ mode: st.mode, environment: st.environment, connected: st.connected, ready: st.ready,
+      snapshotComplete: st.snapshotComplete, accountCount: Object.keys(st.accounts || {}).length,
+      durableReady: st.durableReady, lastError: st.lastError, persistenceError: st.persistenceError }));
+} });
 const liveExecution = createLiveExecution({ ledger: durableStore, reconcile: reconcileLiveAccount });
 const DASHBOARD_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.html");
 const UPSTREAM = process.env.MFP_STREAM_URL || "wss://api-stream.myfundedperpetuals.com/v1/market-data";
@@ -355,6 +360,10 @@ const server = http.createServer((req, res) => {
     sendJson(res, 200, { status: "paper_kill_switch_activated", ...activatePaperKillSwitch(), liveOrderExecution: false });
   } else if (route === "/api/readiness" && req.method === "GET") {
     const feed = feedState();
+    const liveAccountId = process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id || "";
+    const accountInStream = Boolean(liveAccountId && accountStream.state.accounts?.[liveAccountId]);
+    const apiKeyLivePrefix = Boolean(API_KEY && API_KEY.startsWith("fp_live_"));
+    const durableReady = Boolean(durableStore.status.configured && durableStore.status.ready && accountStream.state.durableReady);
     const checks = {
       backend: true,
       marketFeedConfigured: Boolean(SYMBOL && PROVIDER && API_KEY),
@@ -362,44 +371,59 @@ const server = http.createServer((req, res) => {
       aiConfigured: isConfigured(),
       adminKeyConfigured: Boolean(process.env.ADMIN_KEY),
       accountApiConfigured: Boolean(API_KEY),
-      officialApiTradeScopeConfigured: Boolean(API_KEY && API_KEY.startsWith("fp_live_")) && process.env.MFP_API_TRADE_SCOPE === "true",
-      accountSyncMode: accountStream.state.ready ? "streaming_read_only" : "not_ready",
+      apiKeyLivePrefix,
+      officialApiTradeScopeConfigured: apiKeyLivePrefix && process.env.MFP_API_TRADE_SCOPE === "true",
+      accountSyncMode: accountStream.state.mode,
       accountStreamConnected: accountStream.state.connected,
-      accountStreamSnapshotReady: accountStream.state.ready,
-      paperRiskGate: true,
-      liveOrderExecution: false,
+      accountStreamSnapshotReady: accountStream.state.ready && accountStream.state.snapshotComplete,
+      configuredAccountPresentInStream: accountInStream,
+      liveExecutionSwitchesEnabled: liveExecution.state.enabled,
+      liveAccountConfigured: Boolean(liveAccountId) && !TRACKED.error,
+      marketConfigured: Boolean(process.env.MFP_MARKET_ID),
       durableStateStoreConfigured: durableStore.status.configured,
-      durableStateStoreReady: durableStore.status.ready && accountStream.state.durableReady,
-      durableTradeLedger: durableStore.status.ready,
-      tradeJournalWrites: false,
-      brokerContractSizingVerified: false,
-      unattendedSchedulerConfigured: process.env.MFP_LIVE_AUTO_RUN_ENABLED === "true"
+      durableStateStoreReady: durableReady,
+      durableTradeLedger: durableReady,
+      accountStreamDurableReady: accountStream.state.durableReady,
+      unattendedSchedulerConfigured: process.env.MFP_LIVE_AUTO_RUN_ENABLED === "true",
+      orderPolicyAndMarketMetadataCheckedPerOrder: true
     };
     const blockers = [];
-    if (!checks.marketFeedLive) blockers.push("A fresh verified market feed is required.");
+    if (!checks.marketFeedLive) blockers.push("Market feed is not currently live with a fresh tick.");
     if (!checks.aiConfigured) blockers.push("ANTHROPIC_API_KEY is not configured.");
-    if (!accountStream.state.ready) blockers.push("MyFundedPerps account stream has not completed an authoritative snapshot.");
-    if (!checks.officialApiTradeScopeConfigured) blockers.push("Verify Live and Read And Trade API-key scope; set MFP_API_TRADE_SCOPE=true after confirming it in API Key Settings.");
-    if (!liveExecution.state.enabled) blockers.push("Live execution remains disabled until both Railway live-enable switches are deliberately enabled.");
-    if (!(process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id)) blockers.push("The exact purchased MyFundedPerps account ID has not been configured.");
-    if (!process.env.MFP_MARKET_ID) blockers.push("The exact selected XAU market ID has not been configured.");
-    if (!checks.unattendedSchedulerConfigured) blockers.push("Unattended strategy scheduling is disabled; set MFP_LIVE_AUTO_RUN_ENABLED=true only after account setup and lifecycle checks.");
-    blockers.push("Live XAU market metadata and contract sizing must be fetched and validated at runtime before every order.");
-    if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
-    else if (!durableStore.status.ready || !accountStream.state.durableReady) blockers.push("PostgreSQL durable state store is not initialized and writing successfully.");
-    blockers.push("REST account reconciliation has not been verified against a connected challenge account.");
-    blockers.push("Paper execution state is currently process-memory only; persistent trade lifecycle recovery is not implemented.");
-    blockers.push("Full post-fill order/position lifecycle recovery and monitoring are not yet implemented.");
+    if (!checks.apiKeyLivePrefix) blockers.push("FP_API_KEY is not recognized as a live fp_live_ credential; check the Railway secret without sharing it.");
+    if (!checks.officialApiTradeScopeConfigured) blockers.push("MFP_API_TRADE_SCOPE must be true after confirming the key has Live and Read/Trade permissions.");
+    if (!checks.accountStreamConnected) blockers.push("MyFundedPerps account stream is not connected.");
+    if (!checks.accountStreamSnapshotReady) blockers.push("MyFundedPerps account stream has not completed a fresh authoritative snapshot.");
+    if (!checks.configuredAccountPresentInStream) blockers.push("The configured challenge account is not present in the account-stream snapshot.");
+    if (!checks.liveExecutionSwitchesEnabled) blockers.push("Both manual live execution switches must be enabled.");
+    if (!checks.liveAccountConfigured) blockers.push("The exact challenge account ID is missing or invalid.");
+    if (!checks.marketConfigured) blockers.push("The XAU market ID is not configured.");
+    if (!checks.durableStateStoreConfigured) blockers.push("DATABASE_URL is missing; durable order-intent storage is unavailable.");
+    else if (!durableReady) blockers.push("PostgreSQL or account-stream persistence has not initialized and written successfully.");
+    const manualReady = checks.marketFeedLive && checks.aiConfigured && checks.officialApiTradeScopeConfigured &&
+      checks.accountStreamConnected && checks.accountStreamSnapshotReady && checks.configuredAccountPresentInStream &&
+      checks.liveExecutionSwitchesEnabled && checks.liveAccountConfigured && checks.marketConfigured && durableReady;
+    const automationBlockers = ["Unattended automation remains disabled by design.",
+      "Post-fill lifecycle recovery and unattended position monitoring are not yet complete."];
     sendJson(res, 200, {
       service: "JM CAPITAL AI",
-      mode: "paper_read_only",
-      liveExecutionAdapter: { enabled: liveExecution.state.enabled, lastAttemptAt: liveExecution.state.lastAttemptAt, lastOrderId: liveExecution.state.lastOrderId, lastError: liveExecution.state.lastError },
+      mode: manualReady ? "manual_live_orders_available_after_per_order_checks" : "live_execution_not_ready",
+      liveExecutionAdapter: { enabled: liveExecution.state.enabled, lastAttemptAt: liveExecution.state.lastAttemptAt,
+        lastOrderId: liveExecution.state.lastOrderId, lastError: liveExecution.state.lastError },
+      accountStream: { mode: accountStream.state.mode, connected: accountStream.state.connected,
+        snapshotReady: accountStream.state.ready && accountStream.state.snapshotComplete,
+        accountCount: Object.keys(accountStream.state.accounts || {}).length,
+        configuredAccountPresent: accountInStream, durableReady: accountStream.state.durableReady,
+        lastError: accountStream.state.lastError, persistenceError: accountStream.state.persistenceError },
       trackedAccountId: TRACKED.id,
       accountSelectionError: Boolean(TRACKED.error),
       readyForMarketAnalysis: checks.marketFeedLive && checks.aiConfigured,
-      readyForLiveTrading: false,
+      readyForLiveTrading: manualReady,
+      readyForUnattendedAutomation: false,
       checks,
       blockers,
+      automationBlockers,
+      orderPreflight: "Every manual order still independently verifies fresh account risk, trading policy, positions, working orders, market contract sizing, tick alignment, durable intent, and attached TP/SL before submission.",
       riskLimits: { accountReference: 10000, maxLoss: 300, baseRisk: 25, raisedRisk: 50,
         profitRequiredForRaisedRisk: 100, raisedRiskRequiresHumanApproval: true,
         dailyLossStop: 75, maxTradesPerDay: 2, maxOpenPositions: 2, minimumRewardRisk: 1.5 }
