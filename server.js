@@ -325,7 +325,10 @@ const server = http.createServer((req, res) => {
     if (!checks.aiConfigured) blockers.push("ANTHROPIC_API_KEY is not configured.");
     if (!accountStream.state.ready) blockers.push("MyFundedPerps account stream has not completed an authoritative snapshot.");
     if (!checks.officialApiTradeScopeConfigured) blockers.push("Verify Live and Read And Trade API-key scope; set MFP_API_TRADE_SCOPE=true after confirming it in API Key Settings.");
-    blockers.push("The protected-order adapter is not yet connected to an authoritative agency execution route.");
+    if (!liveExecution.state.enabled) blockers.push("Live execution remains disabled until both Railway live-enable switches are deliberately enabled.");
+    if (!process.env.MFP_LIVE_ACCOUNT_ID) blockers.push("The exact purchased MyFundedPerps account ID has not been configured.");
+    if (!process.env.MFP_MARKET_ID) blockers.push("The exact selected XAU market ID has not been configured.");
+    blockers.push("Live execution is currently user-triggered from the dashboard; unattended scheduling is not enabled.");
     blockers.push("Live XAU market metadata and contract sizing must be fetched and validated at runtime before every order.");
     if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
     else if (!durableStore.status.ready || !accountStream.state.durableReady) blockers.push("PostgreSQL durable state store is not initialized and writing successfully.");
