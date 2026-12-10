@@ -164,6 +164,7 @@ const server = http.createServer((req, res) => {
   } else if (route === "/api/agency" && req.method === "POST") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
     if (!isConfigured()) { sendJson(res, 503, { status: "not_configured", needs: "ANTHROPIC_API_KEY" }); return; }
+    if (SYMBOL !== "XAUUSDT") { sendJson(res, 409, { status: "wrong_symbol", expected: "XAUUSDT", configured: SYMBOL || null, message: "The current agent strategy is configured for XAUUSDT gold only." }); return; }
     if (feedState() !== "live") { sendJson(res, 503, { status: "feed_not_live", feed: feedState(), message: "AI analysis requires a fresh verified market tick." }); return; }
     if (agencyBusy) { sendJson(res, 429, { status: "busy", message: "The agency is already analyzing a request." }); return; }
     let raw = "";
