@@ -117,7 +117,7 @@ export async function runAgency(ctx) {
   const result = {
     status: 'ok', livePrice: price, asOf: new Date().toISOString(), analysisMode: 'deterministic_no_paid_ai',
     reports: {
-      market: { bias: outlookBias, timeframes: { '1h': h.ema.alignment, '30m': m.ema.alignment, '15m': usable['15m']?.ema.alignment || 'unavailable', '5m': f.ema.alignment }, evidence: confirmations, volume: f.volume, swingHighs: f.swingHighs, swingLows: f.swingLows },
+      market: { bias: outlookBias, timeframes: { '1h': h.ema.alignment, '30m': m.ema.alignment, '15m': usable['15m']?.ema.alignment || 'unavailable', '5m': f.ema.alignment }, evidence: confirmations, volume: f.volume, swingHighs: f.swingHighs, swingLows: f.swingLows, structureEvents: f.structure.recentEvents },
       liquidity: { recentSweeps: f.sweeps, bias: triggerSide || 'neutral' },
       smc: { zones: [...f.fvg.map(x => ({type:'fvg',dir:x.type,low:x.low,high:x.high})), ...f.orderBlocks.map(x => ({type:'orderblock',dir:x.type,low:x.low,high:x.high}))], structure: f.structure },
       scanner
