@@ -81,7 +81,7 @@ test("submits a protected limit only after account, policy, market and durable-l
     fetchImpl, ledger,
     reconcile: async (accountId) => ({
       verified: true, accountId, riskVerified: true, positionsVerified: true, workingOrdersVerified: true,
-      dailyLoss: 0, totalLoss: 0, openPositions: 0, tradesToday: 0, openOrders: 0,
+      dailyLoss: 0, totalLoss: 0, openPositions: 0, tradesToday: 0, openOrders: 0, positions: [], workingOrders: [],
     }),
   });
   const result = await executor.placeProtectedLimit(
