@@ -118,3 +118,29 @@ test("blocks live order if MFP account policy is restricted", async () => {
     /account restriction or lock/,
   );
 });
+
+test("blocks a new order when the same market already has a position", async () => {
+  const executor = createLiveExecution({
+    env: {
+      FP_API_KEY: "fp_live_fake_for_unit_test",
+      MFP_LIVE_ACCOUNT_ID: "acct-1",
+      MFP_MARKET_ID: "binance|XAUUSDT",
+      MFP_LIVE_EXECUTION_ENABLED: "true",
+      MFP_LIVE_TRADING_ACK: "true",
+    },
+    fetchImpl: async () => new Response(JSON.stringify({ data: {
+      manual_trading_blocked: false, opening_exposure_restricted: false,
+    } }), { status: 200 }),
+    ledger: { async createIntent() { throw new Error("must not create intent"); }, async markSubmitted() {}, async markUncertain() {} },
+    reconcile: async (accountId) => ({
+      verified: true, accountId, riskVerified: true, positionsVerified: true, workingOrdersVerified: true,
+      dailyLoss: 0, totalLoss: 0, openPositions: 1, tradesToday: 1, openOrders: 0,
+      positions: [{ market_id: "binance|XAUUSDT", size: 0.1 }],
+      workingOrders: [],
+    }),
+  });
+  await assert.rejects(
+    executor.placeProtectedLimit({ side: "long", entry: 2000, stop: 1995, tp: 2010 }, { approved: true, accountId: "acct-1", riskUsd: 25 }),
+    /open position already exists on this market/,
+  );
+});
