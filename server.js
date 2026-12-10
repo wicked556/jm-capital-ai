@@ -440,14 +440,47 @@ const server = http.createServer((req, res) => {
         let body = {};
         try { body = raw ? JSON.parse(raw) : {}; } catch { sendJson(res, 400, { status: "invalid_json" }); return; }
         const command = String(body.command || "CEO, analyze XAUUSDT using the latest closed candles.").trim().slice(0, 1200);
+        const liveRequested = body.executionMode === "live";
+        let liveSnapshot = null;
+        const liveAccountId = process.env.MFP_LIVE_ACCOUNT_ID || "";
+        if (liveRequested) {
+          if (!liveExecution.state.enabled || process.env.MFP_API_TRADE_SCOPE !== "true") {
+            sendJson(res, 423, { status: "live_execution_locked", message: "Live execution requires the explicit Railway live-enable switches and confirmed Live / Read And Trade key scope." }); return;
+          }
+          if (!liveAccountId || !process.env.MFP_MARKET_ID) {
+            sendJson(res, 409, { status: "live_account_not_configured", message: "Set the exact purchased MFP account ID and market ID in Railway before requesting live execution." }); return;
+          }
+          liveSnapshot = await reconcileLiveAccount(liveAccountId);
+          if (!liveSnapshot.riskVerified || !liveSnapshot.riskState) {
+            sendJson(res, 503, { status: "live_risk_snapshot_incomplete", message: "MFP account marks, loss-room rules, positions, working orders, or today's fill history could not be fully verified. No order was sent." }); return;
+          }
+        }
         const current = pickPrice();
         if (!current || !Number.isFinite(current.price)) { sendJson(res, 503, { status: "no_live_price" }); return; }
-        const result = await runAgency({ candles, price: current.price, state: PAPER_RISK_STATE, command });
+        const result = await runAgency({
+          candles, price: current.price, state: PAPER_RISK_STATE, command,
+          ...(liveRequested ? { riskState: liveSnapshot.riskState, liveExecutionRequested: true } : {})
+        });
+        let liveExecutionResult = null;
+        if (liveRequested) {
+          if (result.status === "ok" && result.decision === "propose_paper_trade" && result.proposal?.grade === "A+") {
+            liveExecutionResult = await liveExecution.placeProtectedLimit(result.proposal, {
+              approved: true, accountId: liveAccountId, riskUsd: result.proposal.riskUsd
+            });
+          } else {
+            liveExecutionResult = { status: "not_submitted", reason: "The agency did not produce a fully approved A+ setup." };
+          }
+        }
         lastAgencyAt = new Date().toISOString();
         lastAgencyResult = result;
         broadcast({ type: "agency", at: lastAgencyAt, result });
-        sendJson(res, 200, { ...result, at: lastAgencyAt, usage: usage(),
-          riskStateNote: "Paper-only default risk state; no broker/account balance or open positions are connected." });
+        sendJson(res, 200, {
+          ...result, at: lastAgencyAt, usage: usage(),
+          executionMode: liveRequested ? "live_api" : result.executionMode,
+          liveOrderExecution: liveExecutionResult?.status === "submitted",
+          liveExecution: liveExecutionResult,
+          riskStateNote: liveRequested ? "Fresh MyFundedPerps account risk, positions, working orders, policy and fill history were checked before execution." : "Paper-only default risk state; no broker/account balance or open positions are connected."
+        });
       } catch (error) {
         log("agency request failed: " + (error?.message || "unknown error"));
         sendJson(res, 500, { status: "agency_error", message: "Agency analysis failed. Check server logs." });
