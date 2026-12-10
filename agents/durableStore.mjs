@@ -108,6 +108,29 @@ export function createDurableStore({ connectionString = process.env.DATABASE_URL
     }
   }
 
+  async function recordRiskDecision({ decisionId, accountId = null, allowed, reason, payload }) {
+    if (!initialized) throw new Error('Durable store is not initialized');
+    if (!decisionId || typeof allowed !== 'boolean' || !reason) throw new Error('Risk decision fields are incomplete');
+    await pool.query(
+      `INSERT INTO jm_risk_decisions (decision_id, account_id, allowed, reason, payload)
+       VALUES ($1,$2,$3,$4,$5::jsonb)
+       ON CONFLICT (decision_id) DO UPDATE SET allowed=EXCLUDED.allowed, reason=EXCLUDED.reason, payload=EXCLUDED.payload`,
+      [decisionId, accountId, allowed, String(reason).slice(0, 500), JSON.stringify(payload ?? {})]
+    );
+  }
+
+  async function upsertTradeJournal({ tradeId, accountId, clientOrderId = null, status, decision, brokerPayload = null }) {
+    if (!initialized) throw new Error('Durable store is not initialized');
+    if (!tradeId || !accountId || !status) throw new Error('Trade journal fields are incomplete');
+    await pool.query(
+      `INSERT INTO jm_trade_journal (trade_id, account_id, client_order_id, status, decision, broker_payload)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb)
+       ON CONFLICT (trade_id) DO UPDATE SET status=EXCLUDED.status, decision=EXCLUDED.decision,
+         broker_payload=EXCLUDED.broker_payload, updated_at=NOW()`,
+      [tradeId, accountId, clientOrderId, status, JSON.stringify(decision ?? {}), brokerPayload === null ? null : JSON.stringify(brokerPayload)]
+    );
+  }
+
   async function close() {
     if (pool) await pool.end();
     initialized = false;
@@ -115,6 +138,6 @@ export function createDurableStore({ connectionString = process.env.DATABASE_URL
 
   return {
     get status() { return { configured: Boolean(pool), ready: initialized, lastError }; },
-    initialize, load, persistFrame, close
+    initialize, load, persistFrame, recordRiskDecision, upsertTradeJournal, close
   };
 }
