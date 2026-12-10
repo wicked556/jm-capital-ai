@@ -11,7 +11,7 @@ export function liveExecutionConfig(env = process.env) {
     enabled: env.MFP_LIVE_EXECUTION_ENABLED === "true",
     acknowledged: env.MFP_LIVE_TRADING_ACK === "true",
     apiKey: env.FP_API_KEY || "",
-    accountId: env.MFP_LIVE_ACCOUNT_ID || "",
+    accountId: env.MFP_LIVE_ACCOUNT_ID || env.MFP_ACCOUNT_ID || "",
     marketId: env.MFP_MARKET_ID || "",
     contractMultiplier: Number(env.MFP_XAU_CONTRACT_MULTIPLIER),
     sizeStep: Number(env.MFP_XAU_SIZE_STEP),
