@@ -372,7 +372,7 @@ const server = http.createServer((req, res) => {
     sendJson(res, 200, {
       service: "JM CAPITAL AI", ...statusObj(), price: S.price, framesIn: S.framesIn, ticksIn: S.ticksIn,
       trackedAccountId: TRACKED.id, accountSelectionError: Boolean(TRACKED.error),
-      agency: { configured: isConfigured(), busy: agencyBusy, lastRunAt: lastAgencyAt, usage: usage(),
+      agency: { configured: true, analysisMode: "deterministic_local", paidAiConfigured: isConfigured(), paidAiRequired: false, busy: agencyBusy, lastRunAt: lastAgencyAt, usage: usage(),
         executionMode: "paper_simulation_only", paper: getPaperBrokerStatus(), orderExecutionEnabled: false,
         liveAutoRunEnabled: process.env.MFP_LIVE_AUTO_RUN_ENABLED === "true" }
     });
@@ -393,7 +393,8 @@ const server = http.createServer((req, res) => {
       backend: true,
       marketFeedConfigured: Boolean(SYMBOL && PROVIDER && API_KEY),
       marketFeedLive: feed === "live",
-      aiConfigured: isConfigured(),
+      analysisEngineConfigured: true,
+      paidAiConfigured: isConfigured(),
       adminKeyConfigured: Boolean(process.env.ADMIN_KEY),
       accountApiConfigured: Boolean(API_KEY),
       apiKeyLivePrefix,
@@ -414,7 +415,6 @@ const server = http.createServer((req, res) => {
     };
     const blockers = [];
     if (!checks.marketFeedLive) blockers.push("Market feed is not currently live with a fresh tick.");
-    if (!checks.aiConfigured) blockers.push(requiredApiKeyName() + " is not configured for the selected AI provider.");
     if (!checks.apiKeyLivePrefix) blockers.push("FP_API_KEY is not recognized as a live fp_live_ credential; check the Railway secret without sharing it.");
     if (!checks.officialApiTradeScopeConfigured) blockers.push("MFP_API_TRADE_SCOPE must be true after confirming the key has Live and Read/Trade permissions.");
     if (!checks.accountStreamConnected) blockers.push("MyFundedPerps account stream is not connected.");
@@ -425,7 +425,7 @@ const server = http.createServer((req, res) => {
     if (!checks.marketConfigured) blockers.push("The XAU market ID is not configured.");
     if (!checks.durableStateStoreConfigured) blockers.push("DATABASE_URL is missing; durable order-intent storage is unavailable.");
     else if (!durableReady) blockers.push("PostgreSQL or account-stream persistence has not initialized and written successfully.");
-    const manualReady = checks.marketFeedLive && checks.aiConfigured && checks.officialApiTradeScopeConfigured &&
+    const manualReady = checks.marketFeedLive && checks.analysisEngineConfigured && checks.officialApiTradeScopeConfigured &&
       checks.accountStreamConnected && checks.accountStreamSnapshotReady && checks.configuredAccountPresentInStream &&
       checks.liveExecutionSwitchesEnabled && checks.liveAccountConfigured && checks.marketConfigured && durableReady;
     const automationBlockers = ["Unattended automation remains disabled by design.",
@@ -442,7 +442,7 @@ const server = http.createServer((req, res) => {
         lastError: accountStream.state.lastError, persistenceError: accountStream.state.persistenceError },
       trackedAccountId: TRACKED.id,
       accountSelectionError: Boolean(TRACKED.error),
-      readyForMarketAnalysis: checks.marketFeedLive && checks.aiConfigured,
+      readyForMarketAnalysis: checks.marketFeedLive && checks.analysisEngineConfigured,
       readyForLiveTrading: manualReady,
       readyForUnattendedAutomation: false,
       checks,
