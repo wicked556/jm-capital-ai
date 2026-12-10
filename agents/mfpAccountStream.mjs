@@ -15,6 +15,8 @@ export function applyAccountFrame(state, frame, now = isoNow()) {
   if (frame.type === 'hello') {
     state.streamId = frame.stream_id || state.streamId;
     state.resumed = frame.resumed === true;
+    if (state.resumed) state.ready = state.snapshotComplete && Object.keys(state.accounts).length > 0;
+    else { state.ready = false; state.snapshotComplete = false; }
     state.mode = 'streaming';
   } else if (frame.type === 'snapshot') {
     const id = frame.account_id || frame.account?.id;
@@ -117,7 +119,7 @@ export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange 
     socket.on('error', err => { state.lastError = err.message || 'account_stream_socket_error'; publish(); });
     socket.on('close', code => {
       clearInterval(staleTimer);
-      state.connected = false; state.ready = false; state.snapshotComplete = false;
+      state.connected = false; state.ready = false;
       if (code === 4001 || code === 4013) {
         state.mode = 'credential_rejected';
         state.lastError ||= 'API credential rejected, expired, or not permitted';
