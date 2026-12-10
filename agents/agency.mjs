@@ -56,7 +56,7 @@ export async function runAgency(ctx) {
   const { candles, price, command = 'CEO, analyze gold.' } = ctx;
   if (!Number.isFinite(price)) return { status: 'no_live_price' };
   const paperClosures = paperBroker.markPrice(price);
-  const activeRiskState = paperBroker.riskState();
+  const activeRiskState = ctx.riskState || paperBroker.riskState();
 
   const facts = {};
   for (const tf of TFS) facts[tf] = analyze(candles[tf]);
@@ -120,7 +120,7 @@ export async function runAgency(ctx) {
   const proposal = tradable ? { ...s, positionSize: gate.positionSize, riskUsd: gate.riskUsd, rr: gate.rr } : null;
   let paperExecution = { accepted: false, reason: 'no qualifying A+ paper proposal' };
   const decision = tradable && ceo.data.decision === 'propose_paper_trade' ? 'propose_paper_trade' : ceo.data.decision === 'wait' ? 'wait' : 'skip';
-  if (decision === 'propose_paper_trade' && proposal?.grade === 'A+') {
+  if (!ctx.liveExecutionRequested && decision === 'propose_paper_trade' && proposal?.grade === 'A+') {
     const clientOrderId = createHash('sha256')
       .update([facts['5m'].lastBarTime, facts['30m'].lastBarTime, facts['1h'].lastBarTime, proposal.side, proposal.entry, proposal.stop, proposal.tp].join('|'))
       .digest('hex').slice(0, 32);
@@ -139,7 +139,7 @@ export async function runAgency(ctx) {
     paperExecution,
     paperClosures,
     paperAccount: paperBroker.status(),
-    executionMode: 'paper_simulation_only',
+    executionMode: ctx.liveExecutionRequested ? 'live_candidate_pending_execution' : 'paper_simulation_only',
     liveOrderExecution: false
   };
   await log({ command, ...result });
