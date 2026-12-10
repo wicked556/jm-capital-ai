@@ -14,7 +14,7 @@ Already-used variables:
 - `ANTHROPIC_API_KEY`: agency model access.
 
 Set only after the 10K account is purchased:
-- `MFP_LIVE_ACCOUNT_ID`: exact account ID returned by `GET /v1/accounts`.
+- `MFP_LIVE_ACCOUNT_ID`: exact account ID returned by `GET /v1/accounts` (the existing `MFP_ACCOUNT_ID` is used as a fallback).
 - `MFP_MARKET_ID`: exact selected market ID returned by `GET /v1/markets`; do not guess the venue or symbol.
 - `MFP_API_TRADE_SCOPE=true`: confirms the operator checked that the key is Live / Read And Trade.
 - `MFP_LEVERAGE=1` (conservative default) and `MFP_MARGIN_MODE=cross` unless a different setting is deliberately selected.
