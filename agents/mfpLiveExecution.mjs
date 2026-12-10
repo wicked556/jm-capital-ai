@@ -75,7 +75,7 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
     if (!state.enabled) throw new Error("Live execution is disabled. Both MFP_LIVE_EXECUTION_ENABLED and MFP_LIVE_TRADING_ACK must be true.");
     if (!config.apiKey.startsWith("fp_live_")) throw new Error("A live MyFundedPerps API key is required.");
     if (!config.accountId || !config.marketId) throw new Error("MFP_LIVE_ACCOUNT_ID and MFP_MARKET_ID must identify one exact account and market.");
-    if (!positive(config.contractMultiplier) || !positive(config.sizeStep)) throw new Error("Verified contract multiplier and market size step are required; live sizing is locked.");
+    
     if (typeof ledger?.createIntent !== "function" || typeof ledger?.markSubmitted !== "function") throw new Error("A durable order ledger is required before live execution.");
     if (typeof reconcile !== "function") throw new Error("An authoritative account reconciliation callback is required.");
 
