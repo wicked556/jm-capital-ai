@@ -22,12 +22,12 @@ footer{color:#61778b;font-size:10px;text-align:center;padding:25px 10px}
 <body>
 <header><div class="brand"><div class="logo">JM</div><div><h1>JM CAPITAL AI</h1><small>MULTI-AGENT TRADING AGENCY</small></div></div><div class="topright"><span class="pill"><i class="dot" id="feedDot"></i><span id="feedLabel">CONNECTING</span></span><span class="pill" id="clock">--:--:--</span></div></header>
 <main>
-<section class="hero"><div><div class="eyebrow">COMMAND CENTER / LIVE MONITORING</div><h2>AGENCY OVERVIEW</h2><p>Market intelligence • Risk monitoring • Read-only execution status</p></div><div class="actions"><button class="btn" id="reconnect">RECONNECT FEED</button><button class="btn secondary" id="refresh">REFRESH STATUS</button></div></section>
+<section class="hero"><div><div class="eyebrow">COMMAND CENTER / LIVE MONITORING</div><h2>AGENCY OVERVIEW</h2><p>Market intelligence • Risk monitoring • guarded live-order capability</p></div><div class="actions"><button class="btn" id="reconnect">RECONNECT FEED</button><button class="btn secondary" id="refresh">REFRESH STATUS</button></div></section>
 <section class="grid">
 <div class="panel metric"><div class="label">XAUUSDT PRICE</div><div class="value" id="price">—</div><div class="sub" id="priceTime">Waiting for verified market tick</div></div>
 <div class="panel metric"><div class="label">MARKET FEED</div><div class="value amber" id="feedState">WAITING</div><div class="sub" id="feedDetail">No verified quote yet</div></div>
 <div class="panel metric"><div class="label">LIVE CANDLES</div><div class="value" id="candleCount">0</div><div class="sub">1m / 5m / 15m / 30m / 1h</div></div>
-<div class="panel metric"><div class="label">AGENT STATUS</div><div class="value" id="agentCount">06</div><div class="sub">AI agents • manual analysis • no auto-orders</div></div>
+<div class="panel metric"><div class="label">AGENT STATUS</div><div class="value" id="agentCount">06</div><div class="sub">AI agents • paper by default • live requires explicit trigger</div></div>
 </section>
 <section class="layout">
 <div class="panel"><div class="panelhead"><h3>MARKET STRUCTURE / XAUUSDT</h3><span class="tag" id="intervalTag">1 MIN</span></div><div class="panelbody"><div class="chartmeta"><span>LAST <b id="chartLast">—</b></span><span>HIGH <b id="chartHigh">—</b></span><span>LOW <b id="chartLow">—</b></span><span>FEED <b id="chartSource">UNVERIFIED</b></span></div><div class="chartwrap"><canvas id="chart"></canvas></div><div class="actions"><button class="btn secondary tf" data-tf="1m">1M</button><button class="btn secondary tf" data-tf="5m">5M</button><button class="btn secondary tf" data-tf="15m">15M</button><button class="btn secondary tf" data-tf="30m">30M</button><button class="btn secondary tf" data-tf="1h">1H</button></div></div></div>
@@ -70,7 +70,7 @@ footer{color:#61778b;font-size:10px;text-align:center;padding:25px 10px}
 </div></div>
 <div class="panel"><div class="panelhead"><h3>CEO / AGENT REPORT</h3><span class="tag">LATEST RESULT</span></div><div class="panelbody"><pre id="agencyOutput">No analysis run yet. Enter your admin key and ask the CEO a question.</pre></div></div>
 </section>
-<footer>JM CAPITAL AI • VERIFIED BACKEND DATA • AI ANALYSIS REQUIRES FRESH FEED • PAPER / READ-ONLY MODE • NO ORDER PLACEMENT</footer>
+<footer>JM CAPITAL AI • VERIFIED BACKEND DATA • AI ANALYSIS REQUIRES FRESH FEED • PAPER DEFAULT • LIVE ORDERS REQUIRE EXPLICIT ACTION AND ALL SAFETY CHECKS</footer>
 </main>
 <script>
 (()=>{const $=id=>document.getElementById(id);let ws=null,tf="1m",candles={},price=null,quote=null,events=[];
