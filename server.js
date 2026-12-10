@@ -5,7 +5,10 @@ import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { timingSafeEqual } from "node:crypto";
 import WebSocket, { WebSocketServer } from "ws";
+import { runAgency } from "./agents/agency.mjs";
+import { isConfigured, usage } from "./agents/llm.mjs";
 
 const PORT = Number(process.env.PORT) || 8080;
 const SYMBOL = process.env.MFP_SYMBOL;      // provider "coin", e.g. XAUUSDT
@@ -23,6 +26,10 @@ const candles = Object.fromEntries(INTERVALS.map((i) => [i, new Map()]));
 const subChan = new Map();
 const idChan = { 1: "ticks", 2: "books", 3: "candles", 4: "status" };
 const seenFields = new Set();
+let agencyBusy = false, lastAgencyAt = null, lastAgencyResult = null;
+const PAPER_RISK_STATE = Object.freeze({
+  totalLoss: 0, dailyLoss: 0, openPositions: 0, realizedProfit: 0, approvedRiskTier: 25
+});
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const num = (x) => { const n = Number(x); return Number.isFinite(n) && n > 0 ? n : null; };
@@ -56,6 +63,18 @@ function snapshot() {
     quote: S.bid || S.ask ? { bid: S.bid, ask: S.ask, time: S.quoteAt } : null, candles: cs };
 }
 const tickOut = (t) => ({ type: "tick", symbol: t.symbol, provider: t.provider, kind: t.kind, price: t.price, time: t.time, receivedAt: t.receivedAt });
+
+function authorized(req) {
+  const expected = process.env.ADMIN_KEY || "";
+  const supplied = String(req.headers["x-admin-key"] || "").trim();
+  if (!expected || !supplied) return false;
+  const a = Buffer.from(expected), b = Buffer.from(supplied);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function sendJson(res, code, data) {
+  res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(JSON.stringify(data));
+}
 
 function onTick(e) {
   const price = num(e.price);
@@ -137,7 +156,40 @@ const server = http.createServer((req, res) => {
     readFile(DASHBOARD_PATH).then((html) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(html); })
       .catch((e) => { log("dashboard file error: " + e.message); res.writeHead(500, { "content-type": "text/plain" }); res.end("Dashboard file unavailable"); });
   } else if (route === "/health") {
-    res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ service: "JM CAPITAL AI", ...statusObj(), price: S.price, framesIn: S.framesIn, ticksIn: S.ticksIn }));
+    sendJson(res, 200, {
+      service: "JM CAPITAL AI", ...statusObj(), price: S.price, framesIn: S.framesIn, ticksIn: S.ticksIn,
+      agency: { configured: isConfigured(), busy: agencyBusy, lastRunAt: lastAgencyAt, usage: usage(),
+        executionMode: "paper_analysis_only", orderExecutionEnabled: false }
+    });
+  } else if (route === "/api/agency" && req.method === "POST") {
+    if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
+    if (!isConfigured()) { sendJson(res, 503, { status: "not_configured", needs: "ANTHROPIC_API_KEY" }); return; }
+    if (feedState() !== "live") { sendJson(res, 503, { status: "feed_not_live", feed: feedState(), message: "AI analysis requires a fresh verified market tick." }); return; }
+    if (agencyBusy) { sendJson(res, 429, { status: "busy", message: "The agency is already analyzing a request." }); return; }
+    let raw = "";
+    req.on("data", chunk => {
+      raw += chunk;
+      if (raw.length > 12000) { sendJson(res, 413, { status: "too_large" }); req.destroy(); }
+    });
+    req.on("end", async () => {
+      agencyBusy = true;
+      try {
+        let body = {};
+        try { body = raw ? JSON.parse(raw) : {}; } catch { sendJson(res, 400, { status: "invalid_json" }); return; }
+        const command = String(body.command || "CEO, analyze XAUUSDT using the latest closed candles.").trim().slice(0, 1200);
+        const current = pickPrice();
+        if (!current || !Number.isFinite(current.price)) { sendJson(res, 503, { status: "no_live_price" }); return; }
+        const result = await runAgency({ candles, price: current.price, state: PAPER_RISK_STATE, command });
+        lastAgencyAt = new Date().toISOString();
+        lastAgencyResult = result;
+        broadcast({ type: "agency", at: lastAgencyAt, result });
+        sendJson(res, 200, { ...result, at: lastAgencyAt, usage: usage(),
+          riskStateNote: "Paper-only default risk state; no broker/account balance or open positions are connected." });
+      } catch (error) {
+        log("agency request failed: " + (error?.message || "unknown error"));
+        sendJson(res, 500, { status: "agency_error", message: "Agency analysis failed. Check server logs." });
+      } finally { agencyBusy = false; }
+    });
   } else { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not found" })); }
 });
 server.on("upgrade", (req, socket, head) => {
