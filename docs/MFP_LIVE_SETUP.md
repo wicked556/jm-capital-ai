@@ -22,6 +22,7 @@ Set only after the 10K account is purchased:
 Do not enable these until the account ID, market ID, risk snapshot, and deployment have been verified:
 - `MFP_LIVE_EXECUTION_ENABLED=true`
 - `MFP_LIVE_TRADING_ACK=true`
+- `MFP_LIVE_AUTO_RUN_ENABLED=true` only when unattended scans are explicitly wanted (default false; scans every 5 minutes).
 
 Both live switches default to false. They are independent acknowledgments; setting only one does not enable live order placement.
 
@@ -38,4 +39,4 @@ The hard-coded JM risk gate starts at $25 risk per trade, $75 maximum daily loss
 5. Submits a limit order with attached TP and SL.
 6. Requires the response to confirm both protective prices and writes the order lifecycle intent to PostgreSQL.
 
-The live action is user-triggered. Do not enable unattended scheduling until order/position lifecycle recovery and operational monitoring are complete. MyFundedPerps fills are simulated on its own execution engine, not routed to a real exchange.
+The dashboard live action is user-triggered. The optional unattended scheduler is disabled by default and requires the separate `MFP_LIVE_AUTO_RUN_ENABLED=true` switch; it scans every five minutes and submits only an A+ setup that passes the same live checks. Do not enable unattended scheduling until post-fill order/position lifecycle recovery and operational monitoring are complete. MyFundedPerps fills are simulated on its own execution engine, not routed to a real exchange.
