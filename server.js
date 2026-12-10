@@ -37,6 +37,10 @@ const S = { upstreamOpen: false, lastFrameAt: null, lastTickAt: null, lastError:
 const candles = Object.fromEntries(INTERVALS.map((i) => [i, new Map()]));
 const subChan = new Map();
 const idChan = { 1: "ticks", 2: "books", 3: "candles", 4: "status" };
+const historyRequests = new Map();
+const historyQueue = [];
+let historyRequestId = 1000;
+const historyState = { status: "waiting", requested: 0, completed: 0, errors: [], lastCompletedAt: null };
 const seenFields = new Set();
 let agencyBusy = false, lastAgencyAt = null, lastAgencyResult = null;
 const PAPER_RISK_STATE = Object.freeze({
@@ -58,13 +62,25 @@ function feedState() {
   if (!S.lastTickAt) return "connected_no_price_yet";
   return Date.now() - S.lastTickAt <= FRESH_MS ? "live" : "stale";
 }
+function candleDiagnostics() {
+  const now = Date.now();
+  return Object.fromEntries(INTERVALS.map((interval) => {
+    const rows = [...candles[interval].values()];
+    const closed = rows.filter((c) => c.isFinal && c.closeTime <= now);
+    const latest = [...rows].sort((a, b) => b.openTime - a.openTime)[0];
+    const latestClosed = [...closed].sort((a, b) => b.closeTime - a.closeTime)[0];
+    return [interval, { received: rows.length, closed: closed.length,
+      latestOpenTime: latest?.openTime ?? null, latestClosedTime: latestClosed?.closeTime ?? null }];
+  }));
+}
 function statusObj() {
   const now = Date.now();
   return { type: "status", feed: feedState(), connected: S.upstreamOpen, symbol: SYMBOL || null, provider: PROVIDER || null,
     lastFrameAt: S.lastFrameAt ? new Date(S.lastFrameAt).toISOString() : null,
     lastTickAt: S.lastTickAt ? new Date(S.lastTickAt).toISOString() : null,
     tickAgeMs: S.lastTickAt ? now - S.lastTickAt : null, lastError: S.lastError,
-    providerState: S.providerState, subscriptions: S.subs, intervals: INTERVALS };
+    providerState: S.providerState, subscriptions: S.subs, intervals: INTERVALS,
+    candleCounts: candleDiagnostics(), candleHistory: { ...historyState } };
 }
 const wss = new WebSocketServer({ noServer: true });
 function broadcast(obj) { const s = JSON.stringify(obj); for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(s); }
@@ -225,11 +241,43 @@ function onBook(e) {
 function onCandle(e) {
   if (!INTERVALS.includes(e.interval)) return;
   const c = { interval: e.interval, openTime: Number(e.openTime), closeTime: Number(e.closeTime), open: num(e.open), high: num(e.high),
-    low: num(e.low), close: num(e.close), volume: Number(e.volume) || 0, isFinal: !!e.isFinal, source: "provider" };
-  if (!c.openTime || !c.open || !c.high || !c.low || !c.close) return;
+    low: num(e.low), close: num(e.close), volume: Number(e.volume) || 0, isFinal: e.isFinal === true, source: "provider" };
+  if (!Number.isFinite(c.openTime) || c.openTime <= 0 || !Number.isFinite(c.closeTime) || c.closeTime <= 0 || !c.open || !c.high || !c.low || !c.close) return;
   const m = candles[e.interval]; m.set(c.openTime, c);
   if (m.size > MAX_CANDLES) m.delete([...m.keys()].sort((x, y) => x - y)[0]);
   broadcast({ type: "candle", interval: c.interval, bar: c });
+}
+function pumpHistoryRequests() {
+  while (upstream?.readyState === WebSocket.OPEN && historyQueue.length && historyRequests.size < 4) {
+    const interval = historyQueue.shift();
+    const id = ++historyRequestId;
+    historyRequests.set(id, interval);
+    historyState.requested++;
+    upstream.send(JSON.stringify({ op: "req", id, method: "candles.history",
+      payload: { provider: PROVIDER, symbol: SYMBOL, interval, limit: 100 } }));
+  }
+  if (!historyQueue.length && !historyRequests.size) {
+    historyState.status = historyState.errors.length ? "partial" : "complete";
+    broadcast(statusObj());
+  }
+}
+function handleHistoryResponse(frame) {
+  const interval = historyRequests.get(frame.id);
+  if (!interval) return false;
+  historyRequests.delete(frame.id);
+  if (frame.op === "res") {
+    const rows = Array.isArray(frame.result) ? frame.result : [];
+    for (const row of rows) onCandle({ ...row, interval: row.interval || interval });
+    historyState.completed++;
+    historyState.lastCompletedAt = new Date().toISOString();
+    log(`candle history interval=${interval} received=${rows.length} closed=${candleDiagnostics()[interval].closed}`);
+  } else {
+    historyState.errors.push({ interval, detail: frame.error?.message || frame.error?.code || "history request failed" });
+    historyState.errors = historyState.errors.slice(-10);
+    log(`candle history failed interval=${interval} detail=${historyState.errors.at(-1).detail}`);
+  }
+  pumpHistoryRequests();
+  return true;
 }
 function onEvent(ev, chan) {
   const ch = chan || (ev.interval && ev.open ? "candles" : ev.bids || ev.asks ? "books" : ev.state ? "status" : ev.kind ? "ticks" : "unknown");
@@ -244,14 +292,14 @@ function onFrame(text) {
   let f; try { f = JSON.parse(text); } catch { log("frame not JSON"); return; }
   if (backoff !== 1000) backoff = 1000;
   switch (f.op) {
-    case "sub_ok": subChan.set(f.sub, idChan[f.id]); S.subs[idChan[f.id]] = "ok"; log(`subscription ok channel=${idChan[f.id]}`); break;
+    case "sub_ok": subChan.set(f.sub, idChan[f.id]); S.subs[idChan[f.id]] = "ok"; log(`subscription ok channel=${idChan[f.id]}`); if (idChan[f.id] === "candles") pumpHistoryRequests(); break;
     case "sub_err": S.subs[idChan[f.id]] = "error"; S.lastError = `subscription ${idChan[f.id]} rejected: ${JSON.stringify(f.error)}`; log(S.lastError); break;
     case "events": for (const ev of f.events || []) onEvent(ev, subChan.get(f.sub)); break;
     case "snapshot_end": log(`snapshot_end id=${f.id}`); break;
     case "draining": log("provider draining, reconnecting"); upstream && upstream.close(); break;
     case "end": log(`provider ended subscription id=${f.id}`); upstream && upstream.close(); break;
-    case "res": if (f.upstreamReadAgeMs !== undefined) S.upstreamReadAgeMs = f.upstreamReadAgeMs; break;
-    case "err": S.lastError = `provider error: ${JSON.stringify(f.error)}`; log(S.lastError); break;
+    case "res": if (f.upstreamReadAgeMs !== undefined) S.upstreamReadAgeMs = f.upstreamReadAgeMs; handleHistoryResponse(f); break;
+    case "err": if (!handleHistoryResponse(f)) { S.lastError = `provider error: ${JSON.stringify(f.error)}`; log(S.lastError); } break;
     default: log(`unknown op=${f.op}`);
   }
 }
@@ -263,6 +311,9 @@ function connectUpstream() {
   ws.on("open", () => {
     S.upstreamOpen = true; S.lastError = null; subChan.clear(); S.subs = {}; log("provider authenticated and connected (read-only market data)");
     const p = { symbols: [SYMBOL], providers: [PROVIDER] };
+    historyRequests.clear();
+    historyQueue.splice(0, historyQueue.length, ..."1h,30m,15m,5m".split(","));
+    historyState.status = "loading"; historyState.requested = 0; historyState.completed = 0; historyState.errors = [];
     for (const m of [{ op: "sub", id: 1, channel: "ticks", payload: p }, { op: "sub", id: 2, channel: "books", payload: p },
       { op: "sub", id: 3, channel: "candles", payload: { ...p, intervals: INTERVALS, historyLimit: 100 } },
       { op: "sub", id: 4, channel: "status", payload: { providers: [PROVIDER] } }]) ws.send(JSON.stringify(m));
