@@ -103,18 +103,33 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
 
     state.lastAttemptAt = new Date(now()).toISOString();
     try {
-      const result = await api("/v1/orders", {
-        method: "POST",
-        headers: { "Idempotency-Key": idempotencyKey },
-        body: JSON.stringify(order),
-      });
+      let result;
+      try {
+        result = await api("/v1/orders", {
+          method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey },
+          body: JSON.stringify(order),
+        });
+      } catch (placementError) {
+        // A timeout can occur after acceptance. Recover by client_order_id; never blindly resubmit.
+        const recovered = await api("/v1/orders?client_order_id=" + encodeURIComponent(order.client_order_id)).catch(() => null);
+        const rows = Array.isArray(recovered?.data) ? recovered.data : Array.isArray(recovered) ? recovered : [];
+        const match = rows.find((row) => row?.client_order_id === order.client_order_id);
+        if (!match?.id || !match?.status) throw placementError;
+        result = match;
+      }
       const placed = result?.order || result;
       if (!placed?.id || !placed?.status) throw new Error("Order response lacked a verifiable order ID or status.");
       if (placed.account_id && placed.account_id !== config.accountId) throw new Error("Returned order account does not match the configured account.");
+      const attachedTp = Number(placed.attached_take_profit_price ?? placed.take_profit_price);
+      const attachedSl = Number(placed.attached_stop_loss_price ?? placed.stop_loss_price);
+      if (attachedTp !== order.take_profit_price || attachedSl !== order.stop_loss_price) {
+        throw new Error("Broker response did not confirm both attached TP and SL prices; order requires immediate manual reconciliation.");
+      }
       await ledger.markSubmitted(order.client_order_id, { orderId: placed.id, status: placed.status, response: result });
       state.lastOrderId = placed.id;
       state.lastError = null;
-      return { status: "submitted", orderId: placed.id, orderStatus: placed.status, clientOrderId: order.client_order_id, size: order.size, takeProfit: order.take_profit_price, stopLoss: order.stop_loss_price, protectionAttachedInRequest: true };
+      return { status: "submitted", orderId: placed.id, orderStatus: placed.status, clientOrderId: order.client_order_id, size: order.size, takeProfit: order.take_profit_price, stopLoss: order.stop_loss_price, protectionVerified: true };
     } catch (error) {
       state.lastError = error.message;
       await ledger.markUncertain?.(order.client_order_id, { error: error.message });
