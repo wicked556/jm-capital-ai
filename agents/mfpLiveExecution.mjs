@@ -84,6 +84,7 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
     if (!snapshot?.riskVerified || !snapshot?.positionsVerified || !snapshot?.workingOrdersVerified) throw new Error("Risk, positions, and working orders must all be verified before placement.");
     if (!riskState?.approved || riskState.accountId !== config.accountId || riskState.live === true) throw new Error("A fresh deterministic risk approval for this exact account is required.");
     if (!positive(riskState.riskUsd) || riskState.riskUsd > 25) throw new Error("Initial live risk is capped at $25 per trade.");
+    if (![snapshot.dailyLoss, snapshot.totalLoss, snapshot.openPositions, snapshot.tradesToday, snapshot.openOrders].every((n) => Number.isFinite(Number(n)) && Number(n) >= 0)) throw new Error("Account risk and exposure fields are incomplete; live execution is locked.");
     if (Number(snapshot.dailyLoss) + riskState.riskUsd > 75) throw new Error("Daily loss stop would be exceeded.");
     if (Number(snapshot.totalLoss) + riskState.riskUsd > 300) throw new Error("Maximum loss limit would be exceeded.");
     if (Number(snapshot.openPositions) >= 2 || Number(snapshot.tradesToday) >= 2) throw new Error("Account trade or position limit reached.");
@@ -97,7 +98,7 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
       sizeStep: config.sizeStep, leverage: config.leverage, marginMode: config.marginMode,
     });
     const idempotencyKey = randomUUID();
-    const intent = await ledger.createIntent({ clientOrderId: order.client_order_id, accountId: config.accountId, marketId: config.marketId, request: order, createdAt: new Date(now()).toISOString() });
+    const intent = await ledger.createIntent({ clientOrderId: order.client_order_id, idempotencyKey, accountId: config.accountId, marketId: config.marketId, request: order, createdAt: new Date(now()).toISOString() });
     if (!intent) throw new Error("Durable order intent was not committed; placement canceled.");
 
     state.lastAttemptAt = new Date(now()).toISOString();
