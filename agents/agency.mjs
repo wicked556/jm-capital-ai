@@ -31,7 +31,7 @@ Return JSON: {"pools":[{"side":"buyside|sellside","price":0,"note":"string"}],"r
 Job: order blocks, FVGs, inverse FVGs, BOS, CHoCH, premium/discount.
 Return JSON: {"zones":[{"type":"orderblock|fvg|ifvg","dir":"bull|bear","low":0,"high":0,"timeframe":"string"}],"structure":"string","premiumDiscount":"premium|discount|equilibrium","bias":"bullish|bearish|neutral","evidence":[strings],"invalidation":"string","confidence":0.0}`,
   setupScanner: `You are the Setup Scanner of JM CAPITAL AI. ${STRATEGY}
-Job: combine the three analyst reports. Require MULTIPLE confirmations: 30m/1h bias agrees, a 5m trigger (sweep, CHoCH/BOS, displacement or FVG/OB retest), and price in a sensible premium/discount zone. Reject weak setups; most of the time the right answer is no setup.
+Job: combine the three analyst reports. Require MULTIPLE confirmations: 30m/1h bias agrees, a 5m trigger (sweep, CHoCH/BOS, displacement or FVG/OB retest), and price in a sensible premium/discount zone. Reject weak setups; most of the time the right answer is no setup. If input.preferredSide is "long", only return a long setup; if it is "short", only return a short setup. If the evidence does not support that exact side, reject the setup rather than flipping direction.
 Grades: "A+" (all confirmations agree), "acceptable" (most agree), "rejected".
 Return JSON: {"setupForming":true,"grade":"A+|acceptable|rejected","side":"long|short|null","entry":0,"stop":0,"tp":0,"confirmations":[strings],"missing":[strings],"reasoning":"string"}. Use null for side/entry/stop/tp when grade is rejected. Entry must be near the current price.`,
   riskManager: `You are the Risk Manager of JM CAPITAL AI. You can only VETO or approve a proposed setup, never loosen limits. A separate hard gate already checked the numbers. Judge the quality: is the stop beyond the nearest liquidity or inside noise (compare with ATR)? Is the target realistic? Any conflict between timeframes?
@@ -83,7 +83,7 @@ export async function runAgency(ctx) {
     if (firstBad) return { status: firstBad.status, error: firstBad.error, needs: firstBad.needs };
     const scanner = await askAgent({
       system: PROMPTS.setupScanner,
-      input: { ...input, reports: { market: market.data, liquidity: liquidity.data, smc: smc.data } },
+      input: { ...input, ...(ctx.preferredSide ? { preferredSide: ctx.preferredSide } : {}), reports: { market: market.data, liquidity: liquidity.data, smc: smc.data } },
       model: 'fast',
     });
     if (scanner.status !== 'ok') return { status: scanner.status, error: scanner.error, needs: scanner.needs };
@@ -96,6 +96,9 @@ export async function runAgency(ctx) {
   let gate = { approved: false, reason: 'no setup proposed', positionSize: 0, riskUsd: 0, rr: null };
   let risk = { veto: false, concerns: [], explanation: 'no setup to review' };
   if (s && s.grade !== 'rejected' && s.side && [s.entry, s.stop, s.tp].every(Number.isFinite)) {
+    if (ctx.preferredSide && s.side !== ctx.preferredSide) {
+      gate = { approved: false, reason: 'setup side does not match the requested ' + ctx.preferredSide + ' direction', positionSize: 0, riskUsd: 0, rr: null };
+    } else {
     const atr5 = facts['5m'].atr;
     if (Math.abs(s.entry - price) > 2 * atr5) {
       gate = { approved: false, reason: 'entry is not near the live price', positionSize: 0, riskUsd: 0, rr: null };
@@ -105,6 +108,7 @@ export async function runAgency(ctx) {
     if (gate.approved) {
       const r = await askAgent({ system: PROMPTS.riskManager, input: { ...input, proposed: s, gate }, model: 'fast' });
       if (r.status === 'ok') risk = r.data; else risk = { veto: true, concerns: ['risk review unavailable'], explanation: r.error || r.status };
+    }
     }
   }
   const tradable = gate.approved && !risk.veto;
