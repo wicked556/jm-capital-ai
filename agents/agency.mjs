@@ -67,6 +67,7 @@ export async function runAgency(ctx) {
   }
 
   const usable = Object.fromEntries(TFS.filter((tf) => facts[tf].enough).map((tf) => [tf, facts[tf]]));
+  {
   // Zero-cost deterministic mode: all decisions come from closed-candle facts and the hard-coded risk gate.
   // No paid LLM call, no fabricated prices, and no order is submitted by this analysis path.
   const h = usable['1h'], m = usable['30m'], f = usable['5m'];
@@ -127,6 +128,7 @@ export async function runAgency(ctx) {
   };
   await log({ command, ...result });
   return result;
+  }
   const input = { symbol: 'XAUUSDT', livePrice: price, facts: usable };
   const barKey = `${facts['5m'].lastBarTime}:${facts['30m'].lastBarTime}:${facts['1h'].lastBarTime}:${price}`;
 
