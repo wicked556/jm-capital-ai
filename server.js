@@ -10,12 +10,15 @@ import WebSocket, { WebSocketServer } from "ws";
 import { runAgency } from "./agents/agency.mjs";
 import { isConfigured, usage } from "./agents/llm.mjs";
 import { createAccountStream } from "./agents/mfpAccountStream.mjs";
+import { createDurableStore } from "./agents/durableStore.mjs";
+import pg from "pg";
 
 const PORT = Number(process.env.PORT) || 8080;
 const SYMBOL = process.env.MFP_SYMBOL;      // provider "coin", e.g. XAUUSDT
 const PROVIDER = process.env.MFP_PROVIDER;  // e.g. binance
 const API_KEY = process.env.FP_API_KEY;
-const accountStream = createAccountStream({ apiKey: API_KEY });
+const durableStore = createDurableStore({ PoolImpl: pg.Pool });
+const accountStream = createAccountStream({ apiKey: API_KEY, store: durableStore });
 const DASHBOARD_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.html");
 const UPSTREAM = process.env.MFP_STREAM_URL || "wss://api-stream.myfundedperpetuals.com/v1/market-data";
 const INTERVALS = ["1m", "5m", "15m", "30m", "1h"];
@@ -206,7 +209,9 @@ const server = http.createServer((req, res) => {
       accountStreamSnapshotReady: accountStream.state.ready,
       paperRiskGate: true,
       liveOrderExecution: false,
-      durableTradeLedger: false,
+      durableStateStoreConfigured: durableStore.status.configured,
+      durableStateStoreReady: durableStore.status.ready && accountStream.state.durableReady,
+      durableTradeLedger: durableStore.status.ready && accountStream.state.durableReady,
       brokerContractSizingVerified: false
     };
     const blockers = [];
@@ -215,7 +220,9 @@ const server = http.createServer((req, res) => {
     if (!accountStream.state.ready) blockers.push("MyFundedPerps account stream has not completed an authoritative snapshot.");
     blockers.push("MyFundedPerps integration is read-only; order placement is not implemented.");
     blockers.push("Broker contract sizing and order semantics have not been verified.");
-    blockers.push("Durable position/order state and restart reconciliation are not implemented.");
+    if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
+    else if (!durableStore.status.ready || !accountStream.state.durableReady) blockers.push("PostgreSQL durable state store is not initialized and writing successfully.");
+    blockers.push("A full broker REST reconciliation after reconnect and a durable trade execution ledger are still required.");
     sendJson(res, 200, {
       service: "JM CAPITAL AI",
       mode: "paper_read_only",
@@ -232,6 +239,7 @@ const server = http.createServer((req, res) => {
     const st = accountStream.state;
     sendJson(res, 200, { status: st.ready ? "snapshot_ready" : st.mode, connected: st.connected, ready: st.ready,
       environment: st.environment, streamId: st.streamId, lastSeq: st.lastSeq, lastFrameAt: st.lastFrameAt,
+      durableReady: st.durableReady, persistenceError: st.persistenceError, store: durableStore.status,
       lastEventAt: st.lastEventAt, lastError: st.lastError, snapshots: st.snapshots, events: st.events,
       reconnects: st.reconnects, accounts: Object.keys(st.accounts).length,
       openOrders: Object.values(st.orders).reduce((n, x) => n + Object.keys(x).length, 0),
@@ -323,6 +331,6 @@ wss.on("connection", (c) => {
   c.send(JSON.stringify(snapshot()));
 });
 setInterval(() => { for (const c of wss.clients) { if (!c.isAlive) { c.terminate(); continue; } c.isAlive = false; c.ping(); } }, 30000);
-process.on("SIGTERM", () => { log("SIGTERM, shutting down"); server.close(); process.exit(0); });
+process.on("SIGTERM", async () => { log("SIGTERM, shutting down"); server.close(); await accountStream.close(); await durableStore.close().catch(() => {}); process.exit(0); });
 server.listen(PORT, () => { log(`JM CAPITAL AI read-only data relay on ${PORT}`); connectUpstream(); });
 
