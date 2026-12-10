@@ -12,7 +12,7 @@ import { isConfigured, usage, requiredApiKeyName, configuredProvider } from "./a
 import { createAccountStream } from "./agents/mfpAccountStream.mjs";
 import { createDurableStore } from "./agents/durableStore.mjs";
 import pg from "pg";
-import { summarizeReconciliation } from "./agents/accountReconcile.mjs";
+import { summarizeReconciliation, todayOpeningTradeKeys } from "./agents/accountReconcile.mjs";
 import { resolveAccountId, configuredAccountId } from "./agents/accountSelection.mjs";
 import { createLiveExecution } from "./agents/mfpLiveExecution.mjs";
 
@@ -192,18 +192,12 @@ async function reconcileLiveAccount(accountId) {
     if (cursor) query.set("cursor", cursor);
     const page = await mfpGet("/v1/fills?" + query.toString());
     const rows = apiRecords(page);
-    for (const fill of rows) {
-      const rawSettledAt = Number(fill.settled_at);
-      if (!Number.isFinite(rawSettledAt)) throw new Error("MFP fill history omitted settled_at; daily trade count cannot be verified.");
-      const settledAt = rawSettledAt < 1e12 ? rawSettledAt * 1000 : rawSettledAt;
-      if (settledAt >= startOfUtcDay && fill.reduce_only !== true) {
-        // MFP may omit the optional caller-supplied client_order_id for terminal fills.
-        // order_id is the provider's stable execution parent and groups partial fills
-        // from the same order, so use it as the fallback deduplication key.
-        const tradeKey = fill.client_order_id || fill.order_id;
-        if (!tradeKey) throw new Error("MFP fill history omitted both client_order_id and order_id; duplicate/partial fill trade count cannot be verified.");
-        todayOpeningOrderIds.add(String(tradeKey));
-      }
+    // MFP fill records use "time" (epoch milliseconds) and a unique fill "id".
+    // Group by order/client ID when supplied. If the provider omits both, count
+    // each unique fill separately: this can over-count partial fills, but it can
+    // never under-count today's opening activity and accidentally loosen the risk gate.
+    for (const tradeKey of todayOpeningTradeKeys(rows, startOfUtcDay)) {
+      todayOpeningOrderIds.add(tradeKey);
     }
     pages++;
     const pageData = apiData(page);
