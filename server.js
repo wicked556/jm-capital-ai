@@ -8,7 +8,7 @@ import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import WebSocket, { WebSocketServer } from "ws";
 import { runAgency, getPaperBrokerStatus, markPaperPrice, activatePaperKillSwitch } from "./agents/agency.mjs";
-import { isConfigured, usage } from "./agents/llm.mjs";
+import { isConfigured, usage, requiredApiKeyName, configuredProvider } from "./agents/llm.mjs";
 import { createAccountStream } from "./agents/mfpAccountStream.mjs";
 import { createDurableStore } from "./agents/durableStore.mjs";
 import pg from "pg";
@@ -389,7 +389,7 @@ const server = http.createServer((req, res) => {
     };
     const blockers = [];
     if (!checks.marketFeedLive) blockers.push("Market feed is not currently live with a fresh tick.");
-    if (!checks.aiConfigured) blockers.push("ANTHROPIC_API_KEY is not configured.");
+    if (!checks.aiConfigured) blockers.push(requiredApiKeyName() + " is not configured for the selected AI provider.");
     if (!checks.apiKeyLivePrefix) blockers.push("FP_API_KEY is not recognized as a live fp_live_ credential; check the Railway secret without sharing it.");
     if (!checks.officialApiTradeScopeConfigured) blockers.push("MFP_API_TRADE_SCOPE must be true after confirming the key has Live and Read/Trade permissions.");
     if (!checks.accountStreamConnected) blockers.push("MyFundedPerps account stream is not connected.");
@@ -521,7 +521,7 @@ const server = http.createServer((req, res) => {
       .catch(error => sendJson(res, error.status || 502, { status: "account_sync_error", message: error.message }));
   } else if (route === "/api/agency" && req.method === "POST") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
-    if (!isConfigured()) { sendJson(res, 503, { status: "not_configured", needs: "ANTHROPIC_API_KEY" }); return; }
+    if (!isConfigured()) { sendJson(res, 503, { status: "not_configured", needs: requiredApiKeyName(), provider: configuredProvider() || process.env.AI_PROVIDER || "openai" }); return; }
     if (SYMBOL !== "XAUUSDT") { sendJson(res, 409, { status: "wrong_symbol", expected: "XAUUSDT", configured: SYMBOL || null, message: "The current agent strategy is configured for XAUUSDT gold only." }); return; }
     if (feedState() !== "live") { sendJson(res, 503, { status: "feed_not_live", feed: feedState(), message: "AI analysis requires a fresh verified market tick." }); return; }
     if (agencyBusy) { sendJson(res, 429, { status: "busy", message: "The agency is already analyzing a request." }); return; }
