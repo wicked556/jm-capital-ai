@@ -15,4 +15,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - run: node --check server.js
+      - run: node --check agents/agency.mjs
+      - run: node --check agents/mfpLiveExecution.mjs
+      - run: node --check agents/durableStore.mjs
       - run: npm test
