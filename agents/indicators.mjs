@@ -174,6 +174,12 @@ export function analyze(candles, opts = {}) {
     lastClose: last,
     lastBarTime: c.at(-1).openTime,
     atr: a,
+    volume: (() => {
+      const recentVolumes = c.slice(-21, -1).map((x) => Number(x.volume)).filter((x) => Number.isFinite(x) && x >= 0);
+      const average = recentVolumes.length ? recentVolumes.reduce((sum, x) => sum + x, 0) / recentVolumes.length : null;
+      const current = Number(c.at(-1).volume);
+      return { current: Number.isFinite(current) && current >= 0 ? current : null, average, ratio: average > 0 && Number.isFinite(current) ? current / average : null, expanding: average > 0 && Number.isFinite(current) && current >= average * 1.2 };
+    })(),
     ema: { e9, e21, e50, alignment: align, priceVsEma50: last > e50 ? 'above' : 'below' },
     structure: { trend: st.trend, recentEvents: st.events.filter((e) => e.idx >= recent).slice(-5) },
     swingHighs: recentHighs.slice(-4),
