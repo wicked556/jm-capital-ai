@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prestart": "npm test",
     "start": "node server.js",
     "test": "node --test"
   },
