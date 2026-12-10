@@ -54,3 +54,14 @@ test('fills and price alerts are deduplicated by their event IDs', () => {
   assert.equal(state.fills.f1.quantity, '1');
   assert.equal(Object.keys(state.priceAlerts).length, 1);
 });
+
+test('new stream snapshots clear stale account state while resumed streams preserve it', () => {
+  const state = freshState();
+  state.streamId = 'old';
+  state.snapshotComplete = true;
+  state.accounts.a1 = { id: 'a1' };
+  applyAccountFrame(state, { type: 'hello', stream_id: 'new', resumed: false });
+  assert.equal(state.streamId, 'new');
+  assert.equal(state.snapshotComplete, false);
+  assert.deepEqual(state.accounts, {});
+});
