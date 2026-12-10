@@ -188,7 +188,7 @@ async function reconcileLiveAccount(accountId) {
 
   return {
     verified, riskVerified, positionsVerified, workingOrdersVerified,
-    accountId, dailyLoss, totalLoss, openPositions, openOrders, tradesToday: todayOpeningOrderIds.size,
+    accountId, dailyLoss, totalLoss, openPositions, openOrders, positions, workingOrders, tradesToday: todayOpeningOrderIds.size,
     equity: Number(risk?.equity), availableBalance: Number(risk?.available_balance),
     riskState: riskVerified ? {
       totalLoss, dailyLoss, openPositions, tradesToday: todayOpeningOrderIds.size,
