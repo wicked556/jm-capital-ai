@@ -292,7 +292,8 @@ const server = http.createServer((req, res) => {
       service: "JM CAPITAL AI", ...statusObj(), price: S.price, framesIn: S.framesIn, ticksIn: S.ticksIn,
       trackedAccountId: TRACKED.id, accountSelectionError: Boolean(TRACKED.error),
       agency: { configured: isConfigured(), busy: agencyBusy, lastRunAt: lastAgencyAt, usage: usage(),
-        executionMode: "paper_simulation_only", paper: getPaperBrokerStatus(), orderExecutionEnabled: false }
+        executionMode: "paper_simulation_only", paper: getPaperBrokerStatus(), orderExecutionEnabled: false,
+        liveAutoRunEnabled: process.env.MFP_LIVE_AUTO_RUN_ENABLED === "true" }
     });
 
   } else if (route === "/api/paper/status" && req.method === "GET") {
@@ -320,7 +321,8 @@ const server = http.createServer((req, res) => {
       durableStateStoreReady: durableStore.status.ready && accountStream.state.durableReady,
       durableTradeLedger: durableStore.status.ready,
       tradeJournalWrites: false,
-      brokerContractSizingVerified: false
+      brokerContractSizingVerified: false,
+      unattendedSchedulerConfigured: process.env.MFP_LIVE_AUTO_RUN_ENABLED === "true"
     };
     const blockers = [];
     if (!checks.marketFeedLive) blockers.push("A fresh verified market feed is required.");
@@ -330,13 +332,13 @@ const server = http.createServer((req, res) => {
     if (!liveExecution.state.enabled) blockers.push("Live execution remains disabled until both Railway live-enable switches are deliberately enabled.");
     if (!(process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id)) blockers.push("The exact purchased MyFundedPerps account ID has not been configured.");
     if (!process.env.MFP_MARKET_ID) blockers.push("The exact selected XAU market ID has not been configured.");
-    blockers.push("Live execution is currently user-triggered from the dashboard; unattended scheduling is not enabled.");
+    if (!checks.unattendedSchedulerConfigured) blockers.push("Unattended strategy scheduling is disabled; set MFP_LIVE_AUTO_RUN_ENABLED=true only after account setup and lifecycle checks.");
     blockers.push("Live XAU market metadata and contract sizing must be fetched and validated at runtime before every order.");
     if (!durableStore.status.configured) blockers.push("DATABASE_URL is not configured; account stream state is memory-only.");
     else if (!durableStore.status.ready || !accountStream.state.durableReady) blockers.push("PostgreSQL durable state store is not initialized and writing successfully.");
     blockers.push("REST account reconciliation has not been verified against a connected challenge account.");
     blockers.push("Paper execution state is currently process-memory only; persistent trade lifecycle recovery is not implemented.");
-    blockers.push("Unattended strategy scheduling and full order/position lifecycle recovery are not enabled.");
+    blockers.push("Full post-fill order/position lifecycle recovery and monitoring are not yet implemented.");
     sendJson(res, 200, {
       service: "JM CAPITAL AI",
       mode: "paper_read_only",
@@ -510,5 +512,47 @@ wss.on("connection", (c) => {
 });
 setInterval(() => { for (const c of wss.clients) { if (!c.isAlive) { c.terminate(); continue; } c.isAlive = false; c.ping(); } }, 30000);
 process.on("SIGTERM", async () => { log("SIGTERM, shutting down"); server.close(); await accountStream.close(); await durableStore.close().catch(() => {}); process.exit(0); });
+
+const autoRunIntervalMs = Math.min(3600000, Math.max(60000, Number(process.env.MFP_LIVE_AUTO_INTERVAL_MS) || 300000));
+setInterval(async () => {
+  if (process.env.MFP_LIVE_AUTO_RUN_ENABLED !== "true" ||
+      !liveExecution.state.enabled || process.env.MFP_API_TRADE_SCOPE !== "true" ||
+      !process.env.MFP_MARKET_ID || !(process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id) ||
+      feedState() !== "live" || agencyBusy) return;
+  const accountId = process.env.MFP_LIVE_ACCOUNT_ID || TRACKED.id;
+  agencyBusy = true;
+  try {
+    const liveSnapshot = await reconcileLiveAccount(accountId);
+    if (!liveSnapshot.riskVerified || !liveSnapshot.riskState) {
+      log("auto-run skipped: authoritative live account risk snapshot incomplete");
+      return;
+    }
+    const current = pickPrice();
+    if (!current || !Number.isFinite(current.price)) {
+      log("auto-run skipped: no fresh market price");
+      return;
+    }
+    const result = await runAgency({
+      candles, price: current.price, state: PAPER_RISK_STATE,
+      riskState: liveSnapshot.riskState, liveExecutionRequested: true,
+      command: "Scheduled scan: analyze XAUUSDT using closed candles. Only submit a trade for an A+ setup that passes every deterministic account risk and policy check. Otherwise wait."
+    });
+    let execution = { status: "not_submitted", reason: "No fully approved A+ setup." };
+    if (result.status === "ok" && result.decision === "propose_paper_trade" && result.proposal?.grade === "A+") {
+      execution = await liveExecution.placeProtectedLimit(result.proposal, {
+        approved: true, accountId, riskUsd: result.proposal.riskUsd
+      });
+    }
+    lastAgencyAt = new Date().toISOString();
+    lastAgencyResult = { ...result, liveExecution: execution, executionMode: "scheduled_live" };
+    broadcast({ type: "agency", at: lastAgencyAt, result: lastAgencyResult });
+    log("auto-run completed status=" + execution.status);
+  } catch (error) {
+    log("auto-run blocked: " + String(error?.message || "unknown error").slice(0, 250));
+  } finally {
+    agencyBusy = false;
+  }
+}, autoRunIntervalMs);
+
 server.listen(PORT, () => { log(`JM CAPITAL AI read-only data relay on ${PORT}`); connectUpstream(); });
 
