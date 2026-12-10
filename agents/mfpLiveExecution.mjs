@@ -1,0 +1,127 @@
+import { randomUUID } from "node:crypto";
+
+const API_BASE = "https://developers.myfundedperpetuals.com";
+const TERMINAL = new Set(["filled", "canceled", "rejected", "expired"]);
+
+const positive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
+const floorToStep = (value, step) => Math.floor((value + Number.EPSILON) / step) * step;
+
+export function liveExecutionConfig(env = process.env) {
+  return {
+    enabled: env.MFP_LIVE_EXECUTION_ENABLED === "true",
+    acknowledged: env.MFP_LIVE_TRADING_ACK === "true",
+    apiKey: env.FP_API_KEY || "",
+    accountId: env.MFP_LIVE_ACCOUNT_ID || "",
+    marketId: env.MFP_MARKET_ID || "",
+    contractMultiplier: Number(env.MFP_XAU_CONTRACT_MULTIPLIER),
+    sizeStep: Number(env.MFP_XAU_SIZE_STEP),
+    leverage: Number(env.MFP_LEVERAGE || 1),
+    marginMode: env.MFP_MARGIN_MODE || "cross",
+  };
+}
+
+export function buildProtectedLimitOrder({ accountId, marketId, side, entry, stop, target, riskUsd, contractMultiplier, sizeStep, leverage = 1, marginMode = "cross", clientOrderId = randomUUID() }) {
+  if (!accountId || !marketId) throw new Error("A specific live account and market must be configured.");
+  if (!["buy", "sell"].includes(side)) throw new Error("Order side must be buy or sell.");
+  if (![entry, stop, target, riskUsd, contractMultiplier, sizeStep, leverage].every(positive)) throw new Error("Entry, stop, target, risk, contract multiplier, size step, and leverage must be positive verified numbers.");
+  if (side === "buy" && !(stop < entry && target > entry)) throw new Error("A buy requires stop below entry and target above entry.");
+  if (side === "sell" && !(stop > entry && target < entry)) throw new Error("A sell requires stop above entry and target below entry.");
+  if (!["cross", "isolated"].includes(marginMode)) throw new Error("Unsupported margin mode.");
+
+  const rawSize = riskUsd / (Math.abs(entry - stop) * contractMultiplier);
+  const size = floorToStep(rawSize, sizeStep);
+  if (!positive(size)) throw new Error("Calculated order size is below the verified market size step.");
+  return {
+    client_order_id: clientOrderId,
+    type: "limit",
+    account_id: accountId,
+    market_id: marketId,
+    side,
+    size,
+    limit_price: entry,
+    leverage,
+    margin_mode: marginMode,
+    take_profit_price: target,
+    stop_loss_price: stop,
+  };
+}
+
+export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledger, reconcile, now = () => Date.now() } = {}) {
+  const config = liveExecutionConfig(env);
+  const state = { enabled: config.enabled && config.acknowledged, lastAttemptAt: null, lastOrderId: null, lastError: null };
+
+  async function api(path, options = {}) {
+    const response = await fetchImpl(API_BASE + path, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        Accept: "application/json",
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(options.headers || {}),
+      },
+      signal: AbortSignal.timeout(12000),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(`MyFundedPerps API returned HTTP ${response.status}`);
+      error.status = response.status;
+      error.payload = payload;
+      throw error;
+    }
+    return payload?.data ?? payload;
+  }
+
+  async function placeProtectedLimit(proposal, riskState) {
+    if (!state.enabled) throw new Error("Live execution is disabled. Both MFP_LIVE_EXECUTION_ENABLED and MFP_LIVE_TRADING_ACK must be true.");
+    if (!config.apiKey.startsWith("fp_live_")) throw new Error("A live MyFundedPerps API key is required.");
+    if (!config.accountId || !config.marketId) throw new Error("MFP_LIVE_ACCOUNT_ID and MFP_MARKET_ID must identify one exact account and market.");
+    if (!positive(config.contractMultiplier) || !positive(config.sizeStep)) throw new Error("Verified contract multiplier and market size step are required; live sizing is locked.");
+    if (typeof ledger?.createIntent !== "function" || typeof ledger?.markSubmitted !== "function") throw new Error("A durable order ledger is required before live execution.");
+    if (typeof reconcile !== "function") throw new Error("An authoritative account reconciliation callback is required.");
+
+    const snapshot = await reconcile(config.accountId);
+    if (!snapshot?.verified || snapshot.accountId !== config.accountId) throw new Error("Account reconciliation is incomplete or does not match the configured account.");
+    if (!snapshot?.riskVerified || !snapshot?.positionsVerified || !snapshot?.workingOrdersVerified) throw new Error("Risk, positions, and working orders must all be verified before placement.");
+    if (!riskState?.approved || riskState.accountId !== config.accountId || riskState.live === true) throw new Error("A fresh deterministic risk approval for this exact account is required.");
+    if (!positive(riskState.riskUsd) || riskState.riskUsd > 25) throw new Error("Initial live risk is capped at $25 per trade.");
+    if (Number(snapshot.dailyLoss) + riskState.riskUsd > 75) throw new Error("Daily loss stop would be exceeded.");
+    if (Number(snapshot.totalLoss) + riskState.riskUsd > 300) throw new Error("Maximum loss limit would be exceeded.");
+    if (Number(snapshot.openPositions) >= 2 || Number(snapshot.tradesToday) >= 2) throw new Error("Account trade or position limit reached.");
+    if (Number(snapshot.openOrders) >= 2) throw new Error("Working-order cap reached; reconcile before another entry.");
+
+    const order = buildProtectedLimitOrder({
+      accountId: config.accountId, marketId: config.marketId,
+      side: proposal.side === "long" ? "buy" : proposal.side === "short" ? "sell" : null,
+      entry: Number(proposal.entry), stop: Number(proposal.stop), target: Number(proposal.tp),
+      riskUsd: riskState.riskUsd, contractMultiplier: config.contractMultiplier,
+      sizeStep: config.sizeStep, leverage: config.leverage, marginMode: config.marginMode,
+    });
+    const idempotencyKey = randomUUID();
+    const intent = await ledger.createIntent({ clientOrderId: order.client_order_id, accountId: config.accountId, marketId: config.marketId, request: order, createdAt: new Date(now()).toISOString() });
+    if (!intent) throw new Error("Durable order intent was not committed; placement canceled.");
+
+    state.lastAttemptAt = new Date(now()).toISOString();
+    try {
+      const result = await api("/v1/orders", {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(order),
+      });
+      const placed = result?.order || result;
+      if (!placed?.id || !placed?.status) throw new Error("Order response lacked a verifiable order ID or status.");
+      if (placed.account_id && placed.account_id !== config.accountId) throw new Error("Returned order account does not match the configured account.");
+      await ledger.markSubmitted(order.client_order_id, { orderId: placed.id, status: placed.status, response: result });
+      state.lastOrderId = placed.id;
+      state.lastError = null;
+      return { status: "submitted", orderId: placed.id, orderStatus: placed.status, clientOrderId: order.client_order_id, size: order.size, takeProfit: order.take_profit_price, stopLoss: order.stop_loss_price, protectionAttachedInRequest: true };
+    } catch (error) {
+      state.lastError = error.message;
+      await ledger.markUncertain?.(order.client_order_id, { error: error.message });
+      throw error;
+    }
+  }
+
+  return { state, placeProtectedLimit };
+}
+
+export { TERMINAL as TERMINAL_ORDER_STATUSES };
