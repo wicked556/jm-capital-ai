@@ -145,8 +145,9 @@ async function reconcileLiveAccount(accountId) {
     const page = await mfpGet("/v1/fills?" + query.toString());
     const rows = apiRecords(page);
     for (const fill of rows) {
-      const settledAt = Number(fill.settled_at);
-      if (!Number.isFinite(settledAt)) throw new Error("MFP fill history omitted settled_at; daily trade count cannot be verified.");
+      const rawSettledAt = Number(fill.settled_at);
+      if (!Number.isFinite(rawSettledAt)) throw new Error("MFP fill history omitted settled_at; daily trade count cannot be verified.");
+      const settledAt = rawSettledAt < 1e12 ? rawSettledAt * 1000 : rawSettledAt;
       if (settledAt >= startOfUtcDay && fill.reduce_only !== true) {
         if (!fill.client_order_id) throw new Error("MFP fill history omitted client_order_id; duplicate/partial fill trade count cannot be verified.");
         todayOpeningOrderIds.add(String(fill.client_order_id));
@@ -158,7 +159,7 @@ async function reconcileLiveAccount(accountId) {
     cursor = page?.next_cursor || pageData?.next_cursor || null;
     if (!hasMore) { fillsComplete = true; break; }
     if (!cursor || pages >= 20) break;
-    const oldest = rows.length ? Math.min(...rows.map((x) => Number(x.settled_at))) : Infinity;
+    const oldest = rows.length ? Math.min(...rows.map((x) => { const n = Number(x.settled_at); return n < 1e12 ? n * 1000 : n; })) : Infinity;
     if (oldest < startOfUtcDay) { fillsComplete = true; break; }
   } while (true);
 
