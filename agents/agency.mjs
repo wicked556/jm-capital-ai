@@ -79,8 +79,10 @@ export async function runAgency(ctx) {
   const sweepsNow = recent(f.sweeps);
   const breaksNow = recent(f.structure.recentEvents);
   const displacementNow = recent(f.displacement);
-  const fvgNow = (f.fvg || []).filter(x => !x.filled && !x.inverted);
-  const obNow = (f.orderBlocks || []).filter(x => !x.mitigated);
+  // Require FVG/OB evidence to be recent as well as unfilled/unmitigated.
+  // Older zones can remain valid context, but must not independently trigger a fresh entry.
+  const fvgNow = (f.fvg || []).filter(x => !x.filled && !x.inverted && Number.isFinite(x.idx) && x.idx >= f.bars - 6);
+  const obNow = (f.orderBlocks || []).filter(x => !x.mitigated && Number.isFinite(x.idx) && x.idx >= f.bars - 6);
   const sweep = sweepsNow.slice(-1)[0] || null;
   const structureEvent = breaksNow.slice(-1)[0] || null;
   const displacement = displacementNow.slice(-1)[0] || null;
