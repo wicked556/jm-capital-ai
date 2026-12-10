@@ -85,7 +85,7 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
     const policyPayload = await api("/v1/accounts/" + encodeURIComponent(config.accountId) + "/trading-policy");
     const policy = policyPayload?.policy || policyPayload;
     if (!policy || typeof policy.manual_trading_blocked !== "boolean" || typeof policy.opening_exposure_restricted !== "boolean") throw new Error("MFP trading-policy snapshot is incomplete; live execution is locked.");
-    if (policy.manual_trading_blocked || policy.opening_exposure_restricted || policy.copy_scope_blocked === true || policy.copy_follower_locked === true || policy.restriction) throw new Error("MFP account policy reports an account restriction or lock; opening orders are blocked.");
+    if (policy.manual_trading_blocked || policy.opening_exposure_restricted || policy.copy_scope_blocked === true || policy.copy_follower_locked === true || policy.restriction || policy.competition) throw new Error("MFP account policy reports an account restriction or lock; opening orders are blocked.");
     if (policy.trading_halt && (policy.trading_halt.active === true || policy.trading_halt.halted === true)) throw new Error("MFP reports an active trading halt.");
     if (!riskState?.approved || riskState.accountId !== config.accountId) throw new Error("A fresh deterministic risk approval for this exact account is required.");
     if (!positive(riskState.riskUsd) || riskState.riskUsd > 25) throw new Error("Initial live risk is capped at $25 per trade.");
