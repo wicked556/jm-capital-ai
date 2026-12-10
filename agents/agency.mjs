@@ -68,65 +68,93 @@ export async function runAgency(ctx) {
 
   const usable = Object.fromEntries(TFS.filter((tf) => facts[tf].enough).map((tf) => [tf, facts[tf]]));
   {
-  // Zero-cost deterministic mode: all decisions come from closed-candle facts and the hard-coded risk gate.
-  // No paid LLM call, no fabricated prices, and no order is submitted by this analysis path.
-  const h = usable['1h'], m = usable['30m'], f = usable['5m'];
+  // Zero-cost deterministic confluence engine: combine every available timeframe and structure input.
+  // Only closed candles are analyzed. This creates a proposal, never submits an order.
+  const h = usable['1h'], m = usable['30m'], q = usable['15m'], f = usable['5m'];
+  const align = (x) => x?.ema?.alignment || 'unavailable';
   const bullishBias = h.ema.alignment === 'bullish' && m.ema.alignment === 'bullish';
   const bearishBias = h.ema.alignment === 'bearish' && m.ema.alignment === 'bearish';
-  const recentSweep = f.sweeps.at(-1);
-  const recentBreak = f.structure.recentEvents.at(-1);
-  const recentDisp = f.displacement.at(-1);
-  const activeFvg = f.fvg.at(-1);
-  const activeOb = f.orderBlocks.at(-1);
-  const volumeConfirmed = f.volume?.expanding === true;
-  const currentSide = bullishBias ? 'long' : bearishBias ? 'short' : null;
-  const triggerSide = recentSweep?.dir === 'bull' || recentBreak?.dir === 'bull' || recentDisp?.dir === 'up' || activeFvg?.type === 'bull' || activeOb?.type === 'bull' ? 'long'
-    : recentSweep?.dir === 'bear' || recentBreak?.dir === 'bear' || recentDisp?.dir === 'down' || activeFvg?.type === 'bear' || activeOb?.type === 'bear' ? 'short' : null;
-  const side = currentSide && triggerSide === currentSide && (!ctx.preferredSide || ctx.preferredSide === currentSide) ? currentSide : null;
-  const confirmations = [
-    bullishBias || bearishBias ? '1h and 30m EMA alignment agree' : null,
-    recentSweep && ((side === 'long' && recentSweep.dir === 'bull') || (side === 'short' && recentSweep.dir === 'bear')) ? '5m liquidity sweep in trade direction' : null,
-    recentBreak && ((side === 'long' && recentBreak.dir === 'bull') || (side === 'short' && recentBreak.dir === 'bear')) ? '5m BOS/CHoCH confirms direction' : null,
-    recentDisp && ((side === 'long' && recentDisp.dir === 'up') || (side === 'short' && recentDisp.dir === 'down')) ? '5m displacement confirms direction' : null,
-    activeFvg && ((side === 'long' && activeFvg.type === 'bull') || (side === 'short' && activeFvg.type === 'bear')) ? 'unfilled 5m fair value gap supports direction' : null,
-    activeOb && ((side === 'long' && activeOb.type === 'bull') || (side === 'short' && activeOb.type === 'bear')) ? 'unmitigated 5m order block supports direction' : null,
-    volumeConfirmed ? '5m volume is at least 1.2x its prior 20-bar average' : null
+  const side = bullishBias ? 'long' : bearishBias ? 'short' : null;
+  const recent = (items, maxAge = 6) => (items || []).filter(x => Number.isFinite(x.idx) && x.idx >= f.bars - maxAge);
+  const sweepsNow = recent(f.sweeps);
+  const breaksNow = recent(f.structure.recentEvents);
+  const displacementNow = recent(f.displacement);
+  const fvgNow = (f.fvg || []).filter(x => !x.filled && !x.inverted);
+  const obNow = (f.orderBlocks || []).filter(x => !x.mitigated);
+  const sweep = sweepsNow.slice(-1)[0] || null;
+  const structureEvent = breaksNow.slice(-1)[0] || null;
+  const displacement = displacementNow.slice(-1)[0] || null;
+  const directional = (x, bull, bear) => x === bull ? 'long' : x === bear ? 'short' : null;
+  const triggerSides = [
+    directional(sweep?.dir, 'bull', 'bear'),
+    directional(structureEvent?.dir, 'bull', 'bear'),
+    directional(displacement?.dir, 'up', 'down'),
+    directional(fvgNow.at(-1)?.type, 'bull', 'bear'),
+    directional(obNow.at(-1)?.type, 'bull', 'bear')
   ].filter(Boolean);
-  const trigger = side === 'long' ? f.sweeps.some(x => x.dir === 'bull') || f.structure.recentEvents.some(x => x.dir === 'bull') || f.displacement.some(x => x.dir === 'up')
-    : side === 'short' ? f.sweeps.some(x => x.dir === 'bear') || f.structure.recentEvents.some(x => x.dir === 'bear') || f.displacement.some(x => x.dir === 'down') : false;
-  const entry = side ? price : null;
-  const stopAnchor = side === 'long'
-    ? Math.min(...[...f.swingLows.map(x => x.price), ...(activeOb?.type === 'bull' ? [activeOb.low] : []), price - f.atr].filter(Number.isFinite))
+  const triggerSide = triggerSides.length ? triggerSides[triggerSides.length - 1] : null;
+  const volumeConfirmed = f.volume?.expanding === true;
+  const sideAllowed = side && (!ctx.preferredSide || ctx.preferredSide === side);
+  const trigger = sideAllowed && triggerSides.includes(side);
+  const confirmations = [];
+  if (side) confirmations.push('1h and 30m EMA 9/21/50 alignment agrees');
+  if (q?.ema?.alignment === (side === 'long' ? 'bullish' : 'bearish')) confirmations.push('15m EMA alignment agrees');
+  if (f.ema.alignment === (side === 'long' ? 'bullish' : 'bearish')) confirmations.push('5m EMA alignment agrees');
+  if (sweep && directional(sweep.dir, 'bull', 'bear') === side) confirmations.push('recent 5m liquidity sweep');
+  if (structureEvent && directional(structureEvent.dir, 'bull', 'bear') === side) confirmations.push('recent 5m BOS/CHoCH');
+  if (displacement && directional(displacement.dir, 'up', 'down') === side) confirmations.push('recent 5m displacement');
+  if (fvgNow.some(x => directional(x.type, 'bull', 'bear') === side)) confirmations.push('unfilled directional 5m FVG');
+  if (obNow.some(x => directional(x.type, 'bull', 'bear') === side)) confirmations.push('unmitigated directional 5m order block');
+  if (volumeConfirmed) confirmations.push('5m volume expansion >= 1.2x prior 20-bar average');
+  if (q && q.structure?.trend === (side === 'long' ? 'up' : 'down')) confirmations.push('15m market structure agrees');
+  if (f.structure?.trend === (side === 'long' ? 'up' : 'down')) confirmations.push('5m market structure agrees');
+  const opposing = side === 'long' ? 'bearish' : 'bullish';
+  const higherConflict = [h, m].some(x => x.ema.alignment === opposing);
+  const score = confirmations.length;
+  const eligible = Boolean(sideAllowed && trigger && !higherConflict && volumeConfirmed && score >= 5);
+
+  // Prefer a nearby unmitigated FVG/OB midpoint as a limit-entry reference; otherwise use live price.
+  const zones = [...fvgNow, ...obNow]
+    .filter(z => directional(z.type, 'bull', 'bear') === side && Number.isFinite(z.low) && Number.isFinite(z.high) && z.high > z.low)
+    .map(z => ({ ...z, midpoint: (z.low + z.high) / 2, source: fvgNow.includes(z) ? 'FVG' : 'order block' }))
+    .filter(z => Math.abs(z.midpoint - price) <= 0.6 * f.atr)
+    .sort((a,b) => Math.abs(a.midpoint-price) - Math.abs(b.midpoint-price));
+  const entry = eligible ? (zones[0]?.midpoint ?? price) : null;
+  const swingCandidates = side === 'long'
+    ? [...f.swingLows.map(x => x.price), ...obNow.filter(x => x.type === 'bull').map(x => x.low), ...fvgNow.filter(x => x.type === 'bull').map(x => x.low)]
     : side === 'short'
-      ? Math.max(...[...f.swingHighs.map(x => x.price), ...(activeOb?.type === 'bear' ? [activeOb.high] : []), price + f.atr].filter(Number.isFinite))
-      : null;
-  const stop = side && Number.isFinite(stopAnchor) ? (side === 'long' ? stopAnchor - 0.1 * f.atr : stopAnchor + 0.1 * f.atr) : null;
-  const tp = side && Number.isFinite(stop) ? (side === 'long' ? entry + 2 * (entry - stop) : entry - 2 * (stop - entry)) : null;
-  const proposalCandidate = side && trigger && volumeConfirmed && confirmations.length >= 3 && Number.isFinite(stop) && Number.isFinite(tp)
-    ? { grade: 'A+', side, entry, stop, tp, confirmations, missing: [], reasoning: 'Deterministic multi-timeframe alignment with a closed-candle 5m trigger.' }
-    : { grade: 'rejected', side: null, entry: null, stop: null, tp: null, confirmations, missing: ['Require matching 1h/30m bias, a 5m trigger, at least three aligned confirmations, and 1.2x relative volume.'], reasoning: 'No sufficiently confirmed setup; wait.' };
-  const scanner = proposalCandidate;
-  const gate = scanner.grade === 'A+' ? checkSetup({ side: scanner.side, entry: scanner.entry, stop: scanner.stop, tp: scanner.tp }, activeRiskState)
-    : { approved: false, reason: 'no sufficiently confirmed deterministic setup', positionSize: 0, riskUsd: 0, rr: null };
-  const risk = { veto: false, concerns: [], explanation: 'Deterministic rules only; the hard risk gate has final authority.' };
-  const tradable = gate.approved && scanner.grade === 'A+';
+      ? [...f.swingHighs.map(x => x.price), ...obNow.filter(x => x.type === 'bear').map(x => x.high), ...fvgNow.filter(x => x.type === 'bear').map(x => x.high)]
+      : [];
+  const validAnchors = swingCandidates.filter(x => Number.isFinite(x) && (side === 'long' ? x < entry : x > entry));
+  const anchor = validAnchors.length ? (side === 'long' ? Math.min(...validAnchors) : Math.max(...validAnchors)) : null;
+  const minStopDistance = Math.max(f.atr * 0.8, entry * 0.0005);
+  const stop = eligible ? (side === 'long'
+    ? Math.min(anchor ?? (entry - minStopDistance), entry - minStopDistance)
+    : Math.max(anchor ?? (entry + minStopDistance), entry + minStopDistance)) : null;
+  const riskDistance = eligible ? Math.abs(entry - stop) : null;
+  const tp = eligible ? (side === 'long' ? entry + 2 * riskDistance : entry - 2 * riskDistance) : null;
+  const scanner = eligible && Number.isFinite(stop) && Number.isFinite(tp)
+    ? { setupForming: true, grade: score >= 7 ? 'A+' : 'acceptable', side, entry, stop, tp, rr: 2, confirmations, score, maxScore: 11, entryType: zones[0] ? 'nearby ' + zones[0].source + ' midpoint' : 'current market reference', missing: [], reasoning: 'Multi-timeframe confluence, fresh 5m trigger, volume confirmation and structural stop.' }
+    : { setupForming: false, grade: 'rejected', side: null, entry: null, stop: null, tp: null, rr: null, confirmations, score, maxScore: 11, missing: [!side ? '1h and 30m trend alignment' : null, !trigger ? 'fresh 5m directional trigger' : null, higherConflict ? 'remove higher-timeframe conflict' : null, !volumeConfirmed ? '5m relative volume expansion' : null, score < 5 ? 'at least five independent confirmations' : null].filter(Boolean), reasoning: 'Confluence threshold not met; wait for a cleaner entry.' };
+  const gate = scanner.grade !== 'rejected' ? checkSetup({ side: scanner.side, entry: scanner.entry, stop: scanner.stop, tp: scanner.tp }, activeRiskState)
+    : { approved: false, reason: 'confluence threshold not met', positionSize: 0, riskUsd: 0, rr: null };
+  const tradable = gate.approved && scanner.grade !== 'rejected';
   const proposal = tradable ? { ...scanner, positionSize: gate.positionSize, riskUsd: gate.riskUsd, rr: gate.rr } : null;
   if (proposal) proposal.clientOrderId = createHash('sha256').update([f.lastBarTime, m.lastBarTime, h.lastBarTime, proposal.side, proposal.entry, proposal.stop, proposal.tp].join('|')).digest('hex').slice(0, 32);
-  const outlookBias = bullishBias ? 'bullish' : bearishBias ? 'bearish' : 'neutral';
+  const outlookBias = side || (h.ema.alignment === m.ema.alignment ? h.ema.alignment : 'neutral');
   const decision = tradable ? 'propose_paper_trade' : 'wait';
   const result = {
     status: 'ok', livePrice: price, asOf: new Date().toISOString(), analysisMode: 'deterministic_no_paid_ai',
     reports: {
-      market: { bias: outlookBias, timeframes: { '1h': h.ema.alignment, '30m': m.ema.alignment, '15m': usable['15m']?.ema.alignment || 'unavailable', '5m': f.ema.alignment }, evidence: confirmations, volume: f.volume, swingHighs: f.swingHighs, swingLows: f.swingLows, structureEvents: f.structure.recentEvents },
-      liquidity: { recentSweeps: f.sweeps, bias: triggerSide || 'neutral' },
-      smc: { zones: [...f.fvg.map(x => ({type:'fvg',dir:x.type,low:x.low,high:x.high})), ...f.orderBlocks.map(x => ({type:'orderblock',dir:x.type,low:x.low,high:x.high}))], structure: f.structure },
+      market: { bias: outlookBias, timeframes: { '1h': align(h), '30m': align(m), '15m': align(q), '5m': align(f) }, ema: Object.fromEntries(['1h','30m','15m','5m'].filter(tf => usable[tf]).map(tf => [tf, usable[tf].ema])), volatility: { '1h': h.atr, '30m': m.atr, '15m': q?.atr ?? null, '5m': f.atr }, volume: { '1h': h.volume, '30m': m.volume, '15m': q?.volume ?? null, '5m': f.volume }, range: { '1h': h.range, '30m': m.range, '15m': q?.range ?? null, '5m': f.range }, swingHighs: f.swingHighs, swingLows: f.swingLows, equalHighs: f.equalHighs, equalLows: f.equalLows, structureEvents: f.structure.recentEvents, structureTrend: f.structure.trend, confirmations },
+      liquidity: { recentSweeps: f.sweeps, equalHighs: f.equalHighs, equalLows: f.equalLows, directionalTrigger: triggerSide || 'none' },
+      smc: { fvg: f.fvg, inverseFvg: f.inverseFvg, orderBlocks: f.orderBlocks, structure: f.structure, premiumDiscount: f.range.zone },
       scanner
     },
-    riskGate: gate, riskManager: risk,
-    ceo: { answer: tradable ? 'A+ deterministic setup passed the hard risk gate.' : 'No trade: wait for stronger confirmation.', outlook: { bias: outlookBias, confidence: confirmations.length >= 4 ? 0.8 : confirmations.length >= 2 ? 0.6 : 0.4, summary: 'Rule-based closed-candle analysis; not an AI prediction.', evidence: confirmations, invalidation: 'A close through the proposed stop invalidates the setup.' }, setup: { status: tradable ? 'ready' : 'none', grade: scanner.grade, side: proposal?.side || null, entry: proposal?.entry || null, stop: proposal?.stop || null, tp: proposal?.tp || null, rr: gate.rr, whyTakeOrSkip: gate.reason }, decision },
-    decision, proposal, paperExecution: { accepted: false, reason: 'Analysis only; click-to-trade confirmation is required.' },
-    paperClosures, paperAccount: paperBroker.status(), executionMode: ctx.liveExecutionRequested ? 'live_candidate_pending_manual_order_confirmation' : 'analysis_only',
-    liveOrderExecution: false
+    riskGate: gate, riskManager: { veto: false, concerns: [], explanation: 'Rule-based analysis; hard risk gate has final authority.' },
+    ceo: { answer: tradable ? 'Confluence setup passed the hard risk gate; review the marked entry before any order.' : 'No trade: the full confluence threshold is not met.', outlook: { bias: outlookBias, confidence: Math.min(0.95, 0.35 + score * 0.055), summary: 'Deterministic multi-timeframe analysis of closed candles; not a prediction.', evidence: confirmations, invalidation: 'A close through the structural stop invalidates the setup.' }, setup: { status: tradable ? 'ready' : 'none', grade: scanner.grade, side: proposal?.side || null, entry: proposal?.entry || null, stop: proposal?.stop || null, tp: proposal?.tp || null, rr: gate.rr, whyTakeOrSkip: gate.reason }, decision },
+    decision, proposal, paperExecution: { accepted: false, reason: 'Analysis only; explicit click-to-trade confirmation is required.' },
+    paperClosures, paperAccount: paperBroker.status(), executionMode: 'analysis_only', liveOrderExecution: false
   };
   await log({ command, ...result });
   return result;
