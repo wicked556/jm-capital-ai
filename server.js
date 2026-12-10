@@ -13,6 +13,10 @@ import { createAccountStream } from "./agents/mfpAccountStream.mjs";
 import { createDurableStore } from "./agents/durableStore.mjs";
 import pg from "pg";
 import { summarizeReconciliation } from "./agents/accountReconcile.mjs";
+import { resolveAccountId, configuredAccountId } from "./agents/accountSelection.mjs";
+
+// Optional default MyFundedPerps account (id only, never a secret). ?account_id= still wins.
+const TRACKED = configuredAccountId(process.env.MFP_ACCOUNT_ID);
 
 const PORT = Number(process.env.PORT) || 8080;
 const SYMBOL = process.env.MFP_SYMBOL;      // provider "coin", e.g. XAUUSDT
@@ -102,8 +106,8 @@ async function mfpGet(pathname) {
 }
 
 function safeAccountId(req, res) {
-  const id = String(new URL(req.url, "http://localhost").searchParams.get("account_id") || "").trim();
-  if (!id || id.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+  const id = resolveAccountId(new URL(req.url, "http://localhost").searchParams, TRACKED.id);
+  if (!id) {
     sendJson(res, 400, { status: "account_id_required", message: "Choose a valid account_id from the account list." });
     return null;
   }
@@ -194,6 +198,7 @@ const server = http.createServer((req, res) => {
   } else if (route === "/health") {
     sendJson(res, 200, {
       service: "JM CAPITAL AI", ...statusObj(), price: S.price, framesIn: S.framesIn, ticksIn: S.ticksIn,
+      trackedAccountId: TRACKED.id, accountSelectionError: Boolean(TRACKED.error),
       agency: { configured: isConfigured(), busy: agencyBusy, lastRunAt: lastAgencyAt, usage: usage(),
         executionMode: "paper_simulation_only", paper: getPaperBrokerStatus(), orderExecutionEnabled: false }
     });
@@ -240,6 +245,8 @@ const server = http.createServer((req, res) => {
     sendJson(res, 200, {
       service: "JM CAPITAL AI",
       mode: "paper_read_only",
+      trackedAccountId: TRACKED.id,
+      accountSelectionError: Boolean(TRACKED.error),
       readyForMarketAnalysis: checks.marketFeedLive && checks.aiConfigured,
       readyForLiveTrading: false,
       checks,
@@ -297,8 +304,8 @@ const server = http.createServer((req, res) => {
     });
   } else if (route === "/api/myfundedperps/account" && req.method === "GET") {
     if (!authorized(req)) { sendJson(res, 401, { status: "unauthorized", message: "Enter the Railway ADMIN_KEY in the dashboard console." }); return; }
-    const accountId = String(new URL(req.url, "http://localhost").searchParams.get("account_id") || "").trim();
-    if (!accountId || accountId.length > 160 || !/^[a-zA-Z0-9_-]+$/.test(accountId)) {
+    const accountId = resolveAccountId(new URL(req.url, "http://localhost").searchParams, TRACKED.id);
+    if (!accountId) {
       sendJson(res, 400, { status: "account_id_required", message: "Choose an account from the account list first." }); return;
     }
     mfpGet("/v1/accounts/" + encodeURIComponent(accountId)).then((data) => {
