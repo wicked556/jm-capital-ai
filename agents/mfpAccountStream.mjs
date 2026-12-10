@@ -75,6 +75,7 @@ export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange 
     replayComplete: false, incompleteAccounts: [], durableReady: false, persistenceError: null
   };
   let socket = null, retry = null, staleTimer = null, stopped = false, backoff = 1000;
+  let persistQueue = Promise.resolve();
   const publish = () => { try { onChange({ ...state }); } catch {} };
   const clearTimers = () => { clearTimeout(retry); clearInterval(staleTimer); };
   const reconnect = () => {
@@ -121,8 +122,10 @@ export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange 
       if (Number.isInteger(frame.seq) && frameStreamId === state.streamId && frame.seq <= state.lastSeq) return;
       applyAccountFrame(state, frame, isoNow());
       if (store?.status?.configured) {
+        const checkpoint = JSON.parse(JSON.stringify(state));
+        persistQueue = persistQueue.then(() => store.persistFrame(frame, checkpoint));
         try {
-          await store.persistFrame(frame, state);
+          await persistQueue;
           state.durableReady = true;
           state.persistenceError = null;
         } catch (error) {
@@ -130,6 +133,8 @@ export function createAccountStream({ apiKey = process.env.FP_API_KEY, onChange 
           state.ready = false;
           state.persistenceError = error.message || 'durable_write_failed';
           state.mode = 'persistence_error';
+          stopped = true;
+          try { socket.close(); } catch {}
         }
       }
       publish();
