@@ -118,13 +118,15 @@ export async function runAgency(ctx) {
   if (ceo.status !== 'ok') return { status: ceo.status, error: ceo.error, needs: ceo.needs };
 
   const proposal = tradable ? { ...s, positionSize: gate.positionSize, riskUsd: gate.riskUsd, rr: gate.rr } : null;
+  if (proposal) {
+    proposal.clientOrderId = createHash('sha256')
+      .update([facts['5m'].lastBarTime, facts['30m'].lastBarTime, facts['1h'].lastBarTime, proposal.side, proposal.entry, proposal.stop, proposal.tp].join('|'))
+      .digest('hex').slice(0, 32);
+  }
   let paperExecution = { accepted: false, reason: 'no qualifying A+ paper proposal' };
   const decision = tradable && ceo.data.decision === 'propose_paper_trade' ? 'propose_paper_trade' : ceo.data.decision === 'wait' ? 'wait' : 'skip';
   if (!ctx.liveExecutionRequested && decision === 'propose_paper_trade' && proposal?.grade === 'A+') {
-    const clientOrderId = createHash('sha256')
-      .update([facts['5m'].lastBarTime, facts['30m'].lastBarTime, facts['1h'].lastBarTime, proposal.side, proposal.entry, proposal.stop, proposal.tp].join('|'))
-      .digest('hex').slice(0, 32);
-    paperExecution = paperBroker.submitProposal(proposal, { clientOrderId });
+    paperExecution = paperBroker.submitProposal(proposal, { clientOrderId: proposal.clientOrderId });
   }
   const result = {
     status: 'ok',
