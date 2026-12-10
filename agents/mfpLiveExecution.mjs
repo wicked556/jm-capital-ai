@@ -111,7 +111,7 @@ export function createLiveExecution({ env = process.env, fetchImpl = fetch, ledg
       side: proposal.side === "long" ? "buy" : proposal.side === "short" ? "sell" : null,
       entry: Number(proposal.entry), stop: Number(proposal.stop), target: Number(proposal.tp),
       riskUsd: riskState.riskUsd, contractMultiplier,
-      sizeStep, leverage: config.leverage, marginMode: config.marginMode,
+      sizeStep, leverage: config.leverage, marginMode: config.marginMode, clientOrderId: proposal.clientOrderId || randomUUID(),
     });
     if (order.size < minSize || order.size * order.limit_price * contractMultiplier < minNotional) throw new Error("Calculated order does not meet MFP market minimum size or notional.");
     for (const price of [order.limit_price, order.take_profit_price, order.stop_loss_price]) {
